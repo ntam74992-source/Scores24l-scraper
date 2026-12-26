@@ -1,142 +1,187 @@
-const { connect } = require("puppeteer-real-browser");
+const { chromium } = require("playwright");
 
 const WEBAPP_URL = process.env.GAS_WEBAPP_URL;
 const SECRET_TOKEN = process.env.GAS_SECRET;
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function runScraper() {
+async function runScores24Scraper() {
   if (!WEBAPP_URL || !SECRET_TOKEN) {
     console.error("Thieu bien moi truong GAS_WEBAPP_URL hoac GAS_SECRET!");
     process.exit(1);
   }
 
   const proto = "https://";
-  const host = ["www", "forebet", "com"].join(".");
-  const path = "/en/basketball/predictions-today";
+  const host = ["scores24", "live"].join(".");
+  const path = "/en/trends/live/soccer";
   const targetUrl = proto + host + path;
 
-  console.log("Dang khoi dong trinh duyet that (Real Browser + Turnstile Bypass)...");
-  const { browser, page } = await connect({
-    headless: false,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-    customConfig: {},
-    turnstile: true,
-    connectOption: { defaultViewport: { width: 1366, height: 768 } },
-    disableXvfb: true,
-    ignoreAllFlags: false
+  console.log("Dang khoi dong trinh duyet Chromium cào Scores24 Live Trends...");
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
   });
 
   try {
-    console.log("Dang truy cap trang Forebet Basketball...");
-    await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
+    const context = await browser.newContext({
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      viewport: { width: 1366, height: 900 },
+      locale: "en-US"
+    });
 
-    // Cho tu dong giai Cloudflare Turnstile (toi da 35 giay)
-    let passed = false;
-    for (let attempt = 1; attempt <= 7; attempt++) {
-      await sleep(5000);
-      const title = await page.title();
-      console.log("Lan kiem tra " + attempt + "/7 - Tieu de trang: " + title);
+    const page = await context.newPage();
+    console.log("Dang truy cap trang Scores24 Live Trends...");
+    await page.goto(targetUrl, { waitUntil: "networkidle", timeout: 60000 });
+    await page.waitForTimeout(3000);
 
-      if (title && title.indexOf("Just a moment") === -1 && title.indexOf("Attention Required") === -1) {
-        passed = true;
+    // Bam mo rong tat ca nut "Show more" (neu co) de lay du tran
+    for (let clickIdx = 0; clickIdx < 3; clickIdx++) {
+      const showMoreBtn = await page.$('button:has-text("Show more"), a:has-text("Show more")');
+      if (showMoreBtn) {
+        await showMoreBtn.click().catch(() => {});
+        await page.waitForTimeout(1500);
+      } else {
         break;
       }
     }
 
-    if (!passed) {
-      console.log("Canh bao: Cloudflare van giu o man hinh cho sau 35 giay.");
-    }
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(1500);
 
-    await page.waitForSelector(".rcnt, .tr_0, .tr_1", { timeout: 20000 }).catch(() => {
-      console.log("Khong tim thay bo chon bang tran dau (.rcnt).");
-    });
-
-    await page.evaluate(() => window.scrollBy(0, 800));
-    await sleep(2000);
-
-    const matches = await page.evaluate(() => {
+    const parsedBets = await page.evaluate((baseUrl) => {
       const results = [];
-      const rows = document.querySelectorAll("div.rcnt, tr.tr_0, tr.tr_1");
+      // Tim cac khoi tran dau chua thong tin trang thai & ten doi
+      const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
+        const txt = el.innerText || "";
+        return (
+          txt.indexOf("to Win") !== -1 ||
+          txt.indexOf("Total") !== -1 ||
+          txt.indexOf("Corners") !== -1 ||
+          txt.indexOf("Both Teams") !== -1 ||
+          txt.indexOf("Handicap") !== -1
+        ) && el.querySelectorAll("img").length >= 2 && el.innerText.length < 1500;
+      });
 
-      rows.forEach((row) => {
-        const getText = (sel) => {
-          const el = row.querySelector(sel);
-          return el ? el.innerText.replace(/\s+/g, " ").trim() : "";
-        };
+      // Loc lay cac the cha bao tron tung tran dau doc lap (khong long nhau)
+      const matchBlocks = allCards.filter((el) => {
+        return !allCards.some((other) => other !== el && other.contains(el));
+      });
 
-        let homeTeam = getText(".homeTeam span") || getText(".homeTeam");
-        let awayTeam = getText(".awayTeam span") || getText(".awayTeam");
+      matchBlocks.forEach((block) => {
+        const lines = block.innerText
+          .split("\n")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
 
-        if (!homeTeam || !awayTeam) {
-          const links = row.querySelectorAll("a.tnmscn, .tnms a");
-          if (links.length >= 2) {
-            homeTeam = links[0].innerText.replace(/\s+/g, " ").trim();
-            awayTeam = links[1].innerText.replace(/\s+/g, " ").trim();
+        if (lines.length < 5) return;
+
+        // Lay link tran con neu co the <a> tro toi /matches/ hoac /soccer/
+        let matchLink = baseUrl;
+        const anchors = Array.from(block.querySelectorAll("a[href]"));
+        for (let a = 0; a < anchors.length; a++) {
+          const href = anchors[a].getAttribute("href") || "";
+          if (href && href.indexOf("/trends/live") === -1 && (href.indexOf("/soccer/") !== -1 || href.indexOf("/match") !== -1)) {
+            matchLink = href.startsWith("http") ? href : ("https://scores24.live" + href);
+            break;
           }
         }
 
-        if (!homeTeam || !awayTeam || homeTeam === awayTeam) return;
+        // Dong dau thuong la Trang thai + Quoc gia + Giai dau (VD: H1, 45+1' • Ethiopia • ESL)
+        const headerLine = lines[0] || "";
+        let status = "LIVE";
+        let countryLeague = "SOCCER";
 
-        const league = getText(".shortTag") || getText(".l_code") || "BASKETBALL";
-        const dateRaw = getText(".date_bah") || getText("time");
-        const timeMatch = dateRaw.match(/([0-1]?[0-9]|2[0-3]):([0-5][0-9])/);
-        const rawTime = timeMatch ? timeMatch[0] : "";
-
-        let prob1 = "";
-        let prob2 = "";
-        const probNodes = row.querySelectorAll(".fprc span, .fprc div");
-        if (probNodes.length >= 2) {
-          prob1 = probNodes[0].innerText.trim();
-          prob2 = probNodes[1].innerText.trim();
+        if (headerLine.indexOf("•") !== -1) {
+          const hParts = headerLine.split("•").map((p) => p.trim());
+          status = hParts[0] || "LIVE";
+          countryLeague = hParts.slice(1).join(" - ") || "SOCCER";
         } else {
-          const fprcText = getText(".fprc");
-          const nums = fprcText.match(/\d+/g);
-          if (nums && nums.length >= 2) {
-            prob1 = nums[0];
-            prob2 = nums[1];
+          status = headerLine;
+          if (lines[1] && lines[1].length < 40) {
+            countryLeague = lines[1];
           }
         }
 
-        const predPick = getText(".forepr span") || getText(".forepr") || "N/A";
-        const exactRaw = getText(".ex_sc");
-        const exNums = exactRaw.match(/\d+/g);
-        const correctScore = (exNums && exNums.length >= 2)
-          ? (exNums[0] + " - " + exNums[1])
-          : (exactRaw || "N/A");
+        // Tim 2 ten doi bong gan logo (the img)
+        const teamNames = [];
+        const imgs = block.querySelectorAll("img[alt]");
+        imgs.forEach((img) => {
+          const alt = (img.getAttribute("alt") || "").trim();
+          if (alt && alt !== "en" && alt.length > 1 && teamNames.indexOf(alt) === -1) {
+            teamNames.push(alt);
+          }
+        });
 
-        const avgPoints = getText(".avg_sc") || "N/A";
-        const coef = getText(".haodd span") || getText(".haodd") || "-";
+        const homeTeam = teamNames[0] || "";
+        const awayTeam = teamNames[1] || "";
+        if (!homeTeam || !awayTeam) return;
 
-        const quarterRaw = getText(".l_scr_q") || getText(".q_sc") || getText(".pr_q");
-        const liveScoreRaw = getText(".l_scr") || getText(".scr_live");
-        let liveInfo = "Chưa đá";
-        if (liveScoreRaw || quarterRaw) {
-          liveInfo = [liveScoreRaw, quarterRaw ? ("[" + quarterRaw + "]") : ""].join(" ").trim();
+        // Trich xuat cac so ty so (cac dong chi gom chu so ngan 1-2 ky tu)
+        const scoreNums = lines.filter((l) => /^\d{1,2}$/.test(l));
+        let scoreAndStats = "0 - 0";
+        if (scoreNums.length >= 2) {
+          const halfLen = Math.floor(scoreNums.length / 2);
+          const homeScores = scoreNums.slice(0, halfLen);
+          const awayScores = scoreNums.slice(halfLen);
+          const mainScore = homeScores[0] + " - " + awayScores[0];
+          const periodList = [];
+          for (let p = 1; p < homeScores.length; p++) {
+            periodList.push("H" + p + ": " + homeScores[p] + "-" + awayScores[p]);
+          }
+          scoreAndStats = periodList.length > 0 ? (mainScore + " [" + periodList.join(", ") + "]") : mainScore;
         }
 
-        results.push({
-          league: league,
-          rawTime: rawTime,
-          homeTeam: homeTeam,
-          awayTeam: awayTeam,
-          predPick: predPick,
-          prob1: prob1,
-          prob2: prob2,
-          correctScore: correctScore,
-          avgPoints: avgPoints,
-          coef: coef,
-          liveInfo: liveInfo
-        });
+        // Tim chi so phu nhu goc/the (VD: 3:3 (2:0))
+        const extraStatLine = lines.find((l) => /^\d+:\d+\s*\(\d+:\d+\)$/.test(l));
+        if (extraStatLine) {
+          scoreAndStats += " | Chỉ số: " + extraStatLine;
+        }
+
+        // Tim cac dong keo goi y & dieu kien kich hoat + odds thap phan (VD: 1.44, 1.81)
+        const betKeywords = ["to Win", "Total", "Corners", "Both Teams", "Handicap", "Over", "Under", "Double Chance"];
+        for (let idx = 0; idx < lines.length; idx++) {
+          const line = lines[idx];
+          const isBetLine = betKeywords.some((kw) => line.indexOf(kw) !== -1) && line.length < 70;
+          if (!isBetLine) continue;
+
+          // Tranh trung lap neu 1 keo bi lap 2 dong lien tiep
+          if (idx > 0 && lines[idx - 1] === line) continue;
+
+          const triggerText = (idx > 0 && lines[idx - 1].length > 10 && !/^\d+(\.\d+)?$/.test(lines[idx - 1]))
+            ? lines[idx - 1]
+            : "-";
+
+          // Tim ty le Odds ngay sau dong keo (VD: 1.44 hoac -133)
+          let oddsVal = "-";
+          for (let k = idx + 1; k <= idx + 3 && k < lines.length; k++) {
+            if (/^(\d+\.\d{2}|[+-]\d{3})$/.test(lines[k])) {
+              oddsVal = lines[k];
+              break;
+            }
+          }
+
+          let resultTag = status === "Ended" ? "Đã kết thúc" : "Đang chạy ⏳";
+          const oddsAndResult = oddsVal + " | " + resultTag;
+
+          results.push({
+            countryLeague: countryLeague,
+            status: status,
+            homeTeam: homeTeam,
+            awayTeam: awayTeam,
+            scoreAndStats: scoreAndStats,
+            triggerText: triggerText,
+            betPick: line,
+            oddsAndResult: oddsAndResult,
+            matchLink: matchLink
+          });
+        }
       });
 
       return results;
-    });
+    }, targetUrl);
 
-    console.log("Da boc tach duoc tong cong: " + matches.length + " tran dau.");
+    console.log("Da boc tach duoc tong cong: " + parsedBets.length + " keo Live Trends tu Scores24.");
 
-    if (matches.length === 0) {
-      console.log("Khong co tran nao de gui ve Google Sheets.");
+    if (parsedBets.length === 0) {
+      console.log("Khong co keo nao de gui ve Google Sheets.");
       return;
     }
 
@@ -145,7 +190,8 @@ async function runScraper() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         secret: SECRET_TOKEN,
-        matches: matches
+        source: "scores24_trends",
+        matches: parsedBets
       })
     });
 
@@ -156,7 +202,7 @@ async function runScraper() {
   }
 }
 
-runScraper().catch((err) => {
+runScores24Scraper().catch((err) => {
   console.error("Loi nghiem trong:", err);
   process.exit(1);
 });

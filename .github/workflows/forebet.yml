@@ -19,14 +19,10 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Google Chrome & Xvfb
+      - name: Install Xvfb Virtual Display
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb wget gnupg
-          wget -q -O - https://google.com | sudo gpg --dearmor -o /usr/share/keyrings/googlechrome-linux-keyring.gpg
-          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/googlechrome-linux-keyring.gpg] http://google.com stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list
-          sudo apt-get update
-          sudo apt-get install -y google-chrome-stable
+          sudo apt-get install -y xvfb
 
       - name: Install Puppeteer Real Browser
         run: |
@@ -37,5 +33,5 @@ jobs:
         env:
           GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL }}
           GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          CHROME_PATH: /usr/bin/google-chrome-stable
+          CHROME_PATH: /usr/bin/google-chrome
         run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" node scraper.js

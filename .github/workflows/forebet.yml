@@ -19,14 +19,23 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Playwright Stealth dependencies
+      - name: Install Google Chrome & Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb wget gnupg
+          wget -q -O - https://google.com | sudo gpg --dearmor -o /usr/share/keyrings/googlechrome-linux-keyring.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/googlechrome-linux-keyring.gpg] http://google.com stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list
+          sudo apt-get update
+          sudo apt-get install -y google-chrome-stable
+
+      - name: Install Puppeteer Real Browser
         run: |
           npm init -y
-          npm install playwright playwright-extra puppeteer-extra-plugin-stealth
-          npx playwright install chromium --with-deps
+          npm install puppeteer-real-browser
 
       - name: Run Forebet Basketball Scraper
         env:
           GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL }}
           GAS_SECRET: ${{ secrets.GAS_SECRET }}
-        run: node scraper.js
+          CHROME_PATH: /usr/bin/google-chrome-stable
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" node scraper.js

@@ -8,7 +8,7 @@ function convertAmericanToDecimal(rawOdds) {
   if (/^\d+\.\d{2}$/.test(txt)) return txt;
 
   const num = parseInt(txt, 10);
-  if (isNaN(num) || num === 0) return txt || "-";
+  if (isNaN(num) || num === 0) return "";
 
   if (num > 0) {
     return (1 + num / 100).toFixed(2);
@@ -22,7 +22,6 @@ async function scrapeSportPage(page, sportConfig) {
   await page.goto(sportConfig.url, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(4000);
 
-  // Bam mo rong toi da 2 lan nut "Show more" (neu co)
   for (let clickIdx = 0; clickIdx < 2; clickIdx++) {
     const showMoreBtn = await page.$('button:has-text("Show more"), a:has-text("Show more")');
     if (showMoreBtn) {
@@ -38,9 +37,15 @@ async function scrapeSportPage(page, sportConfig) {
 
   const items = await page.evaluate((cfg) => {
     const results = [];
+    // Loai bo "Half" don le de tranh bat nham trang thai "Halftime"
     const betKeywords = [
       "to Win", "Total", "Corners", "Both Teams", "Handicap",
-      "Over", "Under", "Double Chance", "Set", "Quarter", "Half", "Points"
+      "Over", "Under", "Double Chance", "Win (inc. OT)", "1st half", "2nd half"
+    ];
+
+    const ignoreExactTexts = [
+      "halftime", "half time", "ended", "interrupted", "postponed",
+      "live", "not started", "show more", "overtime", "penalties", "on pen."
     ];
 
     const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
@@ -91,7 +96,7 @@ async function scrapeSportPage(page, sportConfig) {
         status = status + " " + lines[1];
         leagueStartIndex = 2;
       } else if (
-        /^(H1|H2|1Q|2Q|3Q|4Q|Set \d|Game \d)$/i.test(status) &&
+        /^(H1|H2|1Q|2Q|3Q|4Q|Set \d|Game \d|S\d)$/i.test(status) &&
         lines[1] &&
         /^(\d{1,3}(\+\d+)?'|\d{1,2}:\d{2})$/.test(lines[1])
       ) {
@@ -131,11 +136,19 @@ async function scrapeSportPage(page, sportConfig) {
       const awayTeam = teamNames[1] || "";
       if (!homeTeam || !awayTeam) return;
 
-      // Trich xuat ty so tong & chi tiet tung hiep/set
-      const scoreNums = lines.filter((l) => /^\d{1,3}$/.test(l));
+      // Tach rieng cum so ty so nam o phan dau the tran dau (truoc phan keo ben duoi)
+      const firstBetIdx = lines.findIndex((l) => {
+        const low = l.toLowerCase();
+        if (ignoreExactTexts.indexOf(low) !== -1) return false;
+        return betKeywords.some((kw) => l.indexOf(kw) !== -1) && l.length < 80;
+      });
+
+      const scoreZoneLines = firstBetIdx > 0 ? lines.slice(0, firstBetIdx) : lines.slice(0, 14);
+      const scoreNums = scoreZoneLines.filter((l) => /^\d{1,3}$/.test(l));
+
       let scoreAndStats = "0 - 0";
-      if (scoreNums.length >= 2) {
-        const halfLen = Math.floor(scoreNums.length / 2);
+      if (scoreNums.length >= 2 && scoreNums.length % 2 === 0) {
+        const halfLen = scoreNums.length / 2;
         const homeScores = scoreNums.slice(0, halfLen);
         const awayScores = scoreNums.slice(halfLen);
         const mainScore = homeScores[0] + " - " + awayScores[0];
@@ -144,6 +157,8 @@ async function scrapeSportPage(page, sportConfig) {
           periodList.push(cfg.periodPrefix + p + ": " + homeScores[p] + "-" + awayScores[p]);
         }
         scoreAndStats = periodList.length > 0 ? (mainScore + " [" + periodList.join(", ") + "]") : mainScore;
+      } else if (scoreNums.length >= 2) {
+        scoreAndStats = scoreNums[0] + " - " + scoreNums[1];
       }
 
       const extraStatLine = lines.find((l) => /^\d+:\d+\s*\(\d+:\d+\)$/.test(l));
@@ -151,25 +166,38 @@ async function scrapeSportPage(page, sportConfig) {
         scoreAndStats += " | Chỉ số: " + extraStatLine;
       }
 
-      // Loc cac keo goi y trong tran
+      // Loc cac keo goi y chuan xac (bat buoc co Odds hop le di kem)
+      const seenBetsInMatch = new Set();
       for (let idx = 0; idx < lines.length; idx++) {
         const line = lines[idx];
-        const isBetLine = betKeywords.some((kw) => line.indexOf(kw) !== -1) && line.length < 75;
+        const lowerLine = line.toLowerCase();
+
+        if (ignoreExactTexts.indexOf(lowerLine) !== -1) continue;
+        const isBetLine = betKeywords.some((kw) => line.indexOf(kw) !== -1) && line.length >= 6 && line.length < 80;
         if (!isBetLine) continue;
-        if (idx > 0 && lines[idx - 1] === line) continue;
 
-        const prevLine = idx > 0 ? lines[idx - 1] : "";
-        const triggerText = (prevLine.length > 10 && !/^(\d+(\.\d+)?|[+-]\d{3})$/.test(prevLine))
-          ? prevLine
-          : "-";
+        // Loai bo dong mo ta dieu kien (thuong ket thuc bang dau cham ".")
+        if (line.endsWith(".")) continue;
+        if (seenBetsInMatch.has(line)) continue;
 
-        let rawOdds = "-";
+        // Bat buoc phai tim thay Odds hop le ngay sau dong keo
+        let rawOdds = "";
         for (let k = idx + 1; k <= idx + 3 && k < lines.length; k++) {
           if (/^(\d+\.\d{2}|[+-]\d{3})$/.test(lines[k])) {
             rawOdds = lines[k];
             break;
           }
         }
+        if (!rawOdds) continue;
+
+        seenBetsInMatch.add(line);
+
+        const prevLine = idx > 0 ? lines[idx - 1] : "";
+        const triggerText = (
+          prevLine.length > 10 &&
+          ignoreExactTexts.indexOf(prevLine.toLowerCase()) === -1 &&
+          !/^(\d+(\.\d+)?|[+-]\d{3})$/.test(prevLine)
+        ) ? prevLine : "-";
 
         results.push({
           sport: cfg.sportKey,
@@ -189,25 +217,27 @@ async function scrapeSportPage(page, sportConfig) {
     return results;
   }, sportConfig);
 
-  // Quy doi Odds My sang Odds thap phan 1.xx
-  const formattedItems = items.map((it) => {
-    const decimalOdds = convertAmericanToDecimal(it.rawOdds);
-    const resultTag = it.status === "Ended" ? "Đã kết thúc" : "Đang chạy ⏳";
-    return {
-      sport: it.sport,
-      countryLeague: it.countryLeague,
-      status: it.status,
-      homeTeam: it.homeTeam,
-      awayTeam: it.awayTeam,
-      scoreAndStats: it.scoreAndStats,
-      triggerText: it.triggerText,
-      betPick: it.betPick,
-      oddsAndResult: decimalOdds + " | " + resultTag,
-      matchLink: it.matchLink
-    };
-  });
+  const formattedItems = items
+    .map((it) => {
+      const decimalOdds = convertAmericanToDecimal(it.rawOdds);
+      if (!decimalOdds) return null;
+      const resultTag = it.status === "Ended" ? "Đã kết thúc" : "Đang chạy ⏳";
+      return {
+        sport: it.sport,
+        countryLeague: it.countryLeague,
+        status: it.status,
+        homeTeam: it.homeTeam,
+        awayTeam: it.awayTeam,
+        scoreAndStats: it.scoreAndStats,
+        triggerText: it.triggerText,
+        betPick: it.betPick,
+        oddsAndResult: decimalOdds + " | " + resultTag,
+        matchLink: it.matchLink
+      };
+    })
+    .filter(Boolean);
 
-  console.log(" -> Thu duoc " + formattedItems.length + " keo cho mon " + sportConfig.label);
+  console.log(" -> Thu duoc " + formattedItems.length + " keo sach cho mon " + sportConfig.label);
   return formattedItems;
 }
 
@@ -244,37 +274,32 @@ async function runAllSportsScraper() {
     for (let i = 0; i < sportsList.length; i++) {
       try {
         const sportItems = await scrapeSportPage(page, sportsList[i]);
-        allMatches = allMatches.concat(sportItems);
-      } catch (sportErr) {
-        console.log("Canh bao khi quet " + sportsList[i].label + ": " + sportErr.message);
-      }
-    }
-
-    console.log("Tong cong tat ca 3 mon: " + allMatches.length + " keo Live Trends.");
-
-    if (allMatches.length === 0) {
-      console.log("Khong co keo nao de gui ve Google Sheets.");
-      return;
-    }
-
-    const response = await fetch(WEBAPP_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        secret: SECRET_TOKEN,
-        source: "scores24_trends",
-        matches: allMatches
-      })
-    });
-
-    const resText = await response.text();
-    console.log("Phan hoi tu Google Apps Script: " + resText);
-  } finally {
-    await browser.close();
-  }
+allMatches = allMatches.concat(sportItems);
+} catch (sportErr) {
+console.log("Canh bao khi quet " + sportsList[i].label + ": " + sportErr.message);
 }
-
+}
+console.log("Tong cong tat ca 3 mon: " + allMatches.length + " keo Live Trends sach.");
+if (allMatches.length === 0) {
+console.log("Khong co keo nao de gui ve Google Sheets.");
+return;
+}
+const response = await fetch(WEBAPP_URL, {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+body: JSON.stringify({
+secret: SECRET_TOKEN,
+source: "scores24_trends",
+matches: allMatches
+})
+});
+const resText = await response.text();
+console.log("Phan hoi tu Google Apps Script: " + resText);
+} finally {
+await browser.close();
+}
+}
 runAllSportsScraper().catch((err) => {
-  console.error("Loi nghiem trong:", err);
-  process.exit(1);
+console.error("Loi nghiem trong:", err);
+process.exit(1);
 });

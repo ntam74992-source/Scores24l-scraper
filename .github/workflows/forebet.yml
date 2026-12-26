@@ -1,4 +1,4 @@
-name: Forebet Basketball Scraper 5m
+name: Scores24 Live Trends Scraper 5m
 
 on:
   schedule:
@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  scrape-and-push:
+  scrape-scores24:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
 
     steps:
       - name: Checkout repository
@@ -19,19 +19,14 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Xvfb Virtual Display
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb
-
-      - name: Install Puppeteer Real Browser
+      - name: Install Playwright Chromium
         run: |
           npm init -y
-          npm install puppeteer-real-browser
+          npm install playwright
+          npx playwright install chromium --with-deps
 
-      - name: Run Forebet Basketball Scraper
+      - name: Run Scores24 Live Trends Scraper
         env:
           GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL }}
           GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          CHROME_PATH: /usr/bin/google-chrome
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" node scraper.js
+        run: node scraper.js

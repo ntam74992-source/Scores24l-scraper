@@ -1,9 +1,9 @@
-const { chromium } = require("playwright-extra");
-const stealth = require("puppeteer-extra-plugin-stealth")();
-chromium.use(stealth);
+const { connect } = require("puppeteer-real-browser");
 
 const WEBAPP_URL = process.env.GAS_WEBAPP_URL;
 const SECRET_TOKEN = process.env.GAS_SECRET;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function runScraper() {
   if (!WEBAPP_URL || !SECRET_TOKEN) {
@@ -16,41 +16,44 @@ async function runScraper() {
   const path = "/en/basketball/predictions-today";
   const targetUrl = proto + host + path;
 
-  console.log("Dang khoi dong trinh duyet Chromium Stealth...");
-  const browser = await chromium.launch({
-    headless: true,
-    args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--disable-dev-shm-usage",
-      "--disable-blink-features=AutomationControlled"
-    ]
+  console.log("Dang khoi dong trinh duyet that (Real Browser + Turnstile Bypass)...");
+  const { browser, page } = await connect({
+    headless: false,
+    args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    customConfig: {},
+    turnstile: true,
+    connectOption: { defaultViewport: { width: 1366, height: 768 } },
+    disableXvfb: true,
+    ignoreAllFlags: false
   });
 
   try {
-    const context = await browser.newContext({
-      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      viewport: { width: 1366, height: 768 },
-      locale: "en-US"
-    });
-
-    const page = await context.newPage();
     console.log("Dang truy cap trang Forebet Basketball...");
     await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
 
-    // Cho Cloudflare kiem tra (neu co) va doi bang tran dau hien thi
-    await page.waitForTimeout(5000);
+    // Cho tu dong giai Cloudflare Turnstile (toi da 35 giay)
+    let passed = false;
+    for (let attempt = 1; attempt <= 7; attempt++) {
+      await sleep(5000);
+      const title = await page.title();
+      console.log("Lan kiem tra " + attempt + "/7 - Tieu de trang: " + title);
 
-    try {
-      await page.waitForSelector(".rcnt, .tr_0, .tr_1", { timeout: 25000 });
-    } catch (waitErr) {
-      const pageTitle = await page.title();
-      console.log("Canh bao: Khong thay bang tran dau. Tieu de trang hien tai: " + pageTitle);
+      if (title && title.indexOf("Just a moment") === -1 && title.indexOf("Attention Required") === -1) {
+        passed = true;
+        break;
+      }
     }
 
-    // Cuon nhe trang de kich hoat lazy-load (neu co)
+    if (!passed) {
+      console.log("Canh bao: Cloudflare van giu o man hinh cho sau 35 giay.");
+    }
+
+    await page.waitForSelector(".rcnt, .tr_0, .tr_1", { timeout: 20000 }).catch(() => {
+      console.log("Khong tim thay bo chon bang tran dau (.rcnt).");
+    });
+
     await page.evaluate(() => window.scrollBy(0, 800));
-    await page.waitForTimeout(1500);
+    await sleep(2000);
 
     const matches = await page.evaluate(() => {
       const results = [];

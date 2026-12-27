@@ -17,24 +17,26 @@ function convertAmericanToDecimal(rawOdds) {
   }
 }
 
-async function applyLiveSafeFilters(page, sportLabel) {
-  // 1. Dam bao bo loc trang thai dang chon "Active"
-  try {
-    const activeDropdown = page.locator('button:has-text("Active"), div[role="button"]:has-text("Active")').first();
-    if ((await activeDropdown.count()) === 0) {
-      const firstFilterBtn = page.locator('button:has-text("All"), button:has-text("Ended"), div[role="button"]:has-text("All")').first();
-      if ((await firstFilterBtn.count()) > 0) {
-        await firstFilterBtn.click().catch(() => {});
-        await page.waitForTimeout(600);
-        const activeOption = page.locator('text="Active"').first();
-        if ((await activeOption.count()) > 0) {
-          await activeOption.click().catch(() => {});
-          await page.waitForTimeout(1000);
+async function applySafeFilters(page, sportLabel, isLiveMode) {
+  // 1. Neu la luong Live, dam bao bo loc trang thai dang chon "Active"
+  if (isLiveMode) {
+    try {
+      const activeDropdown = page.locator('button:has-text("Active"), div[role="button"]:has-text("Active")').first();
+      if ((await activeDropdown.count()) === 0) {
+        const firstFilterBtn = page.locator('button:has-text("All"), button:has-text("Ended"), div[role="button"]:has-text("All")').first();
+        if ((await firstFilterBtn.count()) > 0) {
+          await firstFilterBtn.click().catch(() => {});
+          await page.waitForTimeout(600);
+          const activeOption = page.locator('text="Active"').first();
+          if ((await activeOption.count()) > 0) {
+            await activeOption.click().catch(() => {});
+            await page.waitForTimeout(1000);
+          }
         }
       }
+    } catch (e1) {
+      console.log("  [Bo loc Active - " + sportLabel + "] Mac dinh: " + e1.message);
     }
-  } catch (e1) {
-    console.log("  [Bo loc Active - " + sportLabel + "] Mac dinh hoac khong can doi: " + e1.message);
   }
 
   // 2. Tu dong bat xanh cong tac "Safe Bets only"
@@ -51,7 +53,6 @@ async function applyLiveSafeFilters(page, sportLabel) {
       }
       if (!labelEl) return "NOT_FOUND";
 
-      // Tim container chua chu "Safe Bets only" va nut gat ben canh
       let container = labelEl;
       for (let up = 0; up < 4; up++) {
         if (!container.parentElement) break;
@@ -76,12 +77,11 @@ async function applyLiveSafeFilters(page, sportLabel) {
         }
       }
 
-      // Du phong: click truc tiep vao khoi chua nhan "Safe Bets only"
       labelEl.click();
       return "CLICKED_LABEL";
     });
 
-    console.log("  [Safe Bets only - " + sportLabel + "] Trang thai: " + toggled);
+    console.log("  [Safe Bets only - " + sportLabel + " (" + (isLiveMode ? "LIVE" : "UPCOMING") + ")] Trang thai: " + toggled);
     if (toggled.startsWith("CLICKED")) {
       await page.waitForTimeout(1800);
     }
@@ -90,13 +90,15 @@ async function applyLiveSafeFilters(page, sportLabel) {
   }
 }
 
-async function scrapeSportPage(page, sportConfig) {
-  console.log("Dang quet mon: " + sportConfig.label + " (" + sportConfig.url + ")");
-  await page.goto(sportConfig.url, { waitUntil: "domcontentloaded", timeout: 45000 });
+async function scrapeSportPage(page, sportConfig, isLiveMode) {
+  const targetUrl = isLiveMode ? sportConfig.liveUrl : sportConfig.upcomingUrl;
+  const modeTag = isLiveMode ? "LIVE" : "UPCOMING";
+  console.log("Dang quet [" + modeTag + "] mon: " + sportConfig.label + " (" + targetUrl + ")");
+
+  await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(3500);
 
-  // Ap dung 2 bo loc: Active + Bat xanh Safe Bets only
-  await applyLiveSafeFilters(page, sportConfig.label);
+  await applySafeFilters(page, sportConfig.label, isLiveMode);
 
   for (let clickIdx = 0; clickIdx < 2; clickIdx++) {
     const showMoreBtn = await page.$('button:has-text("Show more"), a:has-text("Show more")');
@@ -111,7 +113,7 @@ async function scrapeSportPage(page, sportConfig) {
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(1000);
 
-  const items = await page.evaluate((cfg) => {
+  const items = await page.evaluate(({ cfg, isLive }) => {
     const results = [];
     const betKeywords = [
       "to Win", "Total", "Corners", "Both Teams", "Handicap",
@@ -124,9 +126,9 @@ async function scrapeSportPage(page, sportConfig) {
       "safe bets only", "active"
     ];
 
-    const finishedOrNotLiveStatuses = [
+    const finishedStatuses = [
       "ended", "finished", "ft", "aet", "after penalties",
-      "not started", "postponed", "canceled", "cancelled", "interrupted"
+      "postponed", "canceled", "cancelled", "interrupted"
     ];
 
     const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
@@ -147,14 +149,13 @@ async function scrapeSportPage(page, sportConfig) {
 
       if (lines.length < 5) return;
 
-      // Trich xuat link tran con neu co
-      let matchLink = cfg.url;
+      let matchLink = isLive ? cfg.liveUrl : cfg.upcomingUrl;
       const anchors = Array.from(block.querySelectorAll("a[href]"));
       for (let a = 0; a < anchors.length; a++) {
         const href = anchors[a].getAttribute("href") || "";
         if (
           href &&
-          href.indexOf("/trends/live") === -1 &&
+          href.indexOf("/trends/") === -1 &&
           (href.indexOf("/soccer/") !== -1 ||
             href.indexOf("/basketball/") !== -1 ||
             href.indexOf("/tennis/") !== -1 ||
@@ -165,8 +166,7 @@ async function scrapeSportPage(page, sportConfig) {
         }
       }
 
-      // Gop chuan Trang thai Live (VD: "H2," + "56'" -> "H2, 56'")
-      let status = lines[0] || "LIVE";
+      let status = lines[0] || (isLive ? "LIVE" : "Sắp đá");
       let leagueStartIndex = 1;
 
       if (
@@ -183,15 +183,28 @@ async function scrapeSportPage(page, sportConfig) {
       ) {
         status = status + ", " + lines[1];
         leagueStartIndex = 2;
+      } else if (!isLive && lines[1] && /^\d{2}:\d{2}$/.test(lines[1]) && lines[0].length <= 12) {
+        // Gop Ngay + Gio cho tran sap da (VD: "Today" + "19:30" -> "Today 19:30")
+        status = lines[0] + " " + lines[1];
+        leagueStartIndex = 2;
       }
 
-      // CHI LAY CAC TRAN DANG DA (Loai bo tran da ket thuc hoac chua bat dau)
       const statusLower = status.toLowerCase().trim();
-      if (finishedOrNotLiveStatuses.some((st) => statusLower === st || statusLower.startsWith(st))) {
+      if (finishedStatuses.some((st) => statusLower === st || statusLower.startsWith(st))) {
         return;
       }
 
-      // Trich xuat Quoc gia & Giai dau
+      const isClearlyLivePeriod = /^(h1|h2|1q|2q|3q|4q|set|game|s\d|p\d|halftime|half time|overtime|penalties|on pen|\d{1,3}(\+\d+)?')/i.test(statusLower);
+
+      if (isLive) {
+        if (statusLower === "not started") return;
+      } else {
+        // Luong UPCOMING: Bo qua cac tran dang da Live de khong trung lap voi luong Live
+        if (isClearlyLivePeriod) return;
+      }
+
+      const formattedStatus = isLive ? ("1. LIVE | " + status) : ("2. Sắp đá | " + status);
+
       let countryLeague = cfg.defaultTag;
       const headerCandidate = lines.slice(0, leagueStartIndex + 2).join(" ");
       if (headerCandidate.indexOf("•") !== -1) {
@@ -209,7 +222,6 @@ async function scrapeSportPage(page, sportConfig) {
         }
       }
 
-      // Lay ten 2 doi / VDV tu the img[alt]
       const teamNames = [];
       const imgs = block.querySelectorAll("img[alt]");
       imgs.forEach((img) => {
@@ -223,47 +235,44 @@ async function scrapeSportPage(page, sportConfig) {
       const awayTeam = teamNames[1] || "";
       if (!homeTeam || !awayTeam) return;
 
-      // Tach rieng cum so ty so nam o phan dau the tran dau
-      const firstBetIdx = lines.findIndex((l) => {
-        const low = l.toLowerCase();
-        if (ignoreExactTexts.indexOf(low) !== -1) return false;
-        return betKeywords.some((kw) => l.indexOf(kw) !== -1) && l.length < 80;
-      });
+      let scoreAndStats = isLive ? "0 - 0" : "Chưa đá";
+      if (isLive) {
+        const firstBetIdx = lines.findIndex((l) => {
+          const low = l.toLowerCase();
+          if (ignoreExactTexts.indexOf(low) !== -1) return false;
+          return betKeywords.some((kw) => l.indexOf(kw) !== -1) && l.length < 80;
+        });
 
-      const scoreZoneLines = firstBetIdx > 0 ? lines.slice(0, firstBetIdx) : lines.slice(0, 14);
-      const scoreNums = scoreZoneLines.filter((l) => /^\d{1,3}$/.test(l));
+        const scoreZoneLines = firstBetIdx > 0 ? lines.slice(0, firstBetIdx) : lines.slice(0, 14);
+        const scoreNums = scoreZoneLines.filter((l) => /^\d{1,3}$/.test(l));
 
-      let scoreAndStats = "0 - 0";
-      if (scoreNums.length >= 2 && scoreNums.length % 2 === 0) {
-        const halfLen = scoreNums.length / 2;
-        const homeScores = scoreNums.slice(0, halfLen);
-        const awayScores = scoreNums.slice(halfLen);
-        const mainScore = homeScores[0] + " - " + awayScores[0];
-        const periodList = [];
-        for (let p = 1; p < homeScores.length; p++) {
-          periodList.push(cfg.periodPrefix + p + ": " + homeScores[p] + "-" + awayScores[p]);
+        if (scoreNums.length >= 2 && scoreNums.length % 2 === 0) {
+          const halfLen = scoreNums.length / 2;
+          const homeScores = scoreNums.slice(0, halfLen);
+          const awayScores = scoreNums.slice(halfLen);
+          const mainScore = homeScores[0] + " - " + awayScores[0];
+          const periodList = [];
+          for (let p = 1; p < homeScores.length; p++) {
+            periodList.push(cfg.periodPrefix + p + ": " + homeScores[p] + "-" + awayScores[p]);
+          }
+          scoreAndStats = periodList.length > 0 ? (mainScore + " [" + periodList.join(", ") + "]") : mainScore;
+        } else if (scoreNums.length >= 2) {
+          scoreAndStats = scoreNums[0] + " - " + scoreNums[1];
         }
-        scoreAndStats = periodList.length > 0 ? (mainScore + " [" + periodList.join(", ") + "]") : mainScore;
-      } else if (scoreNums.length >= 2) {
-        scoreAndStats = scoreNums[0] + " - " + scoreNums[1];
-      }
 
-      const extraStatLine = lines.find((l) => /^\d+:\d+\s*\(\d+:\d+\)$/.test(l));
-      if (extraStatLine) {
-        scoreAndStats += " | Chỉ số: " + extraStatLine;
-      }
-
-      // Loc cac keo goi y chuan xac (bat buoc co Odds hop le di kem)
-      const seenBetsInMatch = new Set();
-      for (let idx = 0; idx < lines.length; idx++) {
-        const line = lines[idx];
-        const lowerLine = line.toLowerCase();
-
-        if (ignoreExactTexts.indexOf(lowerLine) !== -1) continue;
-        const isBetLine = betKeywords.some((kw) => line.indexOf(kw) !== -1) && line.length >= 6 && line.length < 80;
-        if (!isBetLine) continue;
-
-        if (line.endsWith(".")) continue;
+        const extraStatLine = lines.find((l) => /^\d+:\d+\s*\(\d+:\d+\)$/.test(l));
+        if (extraStatLine) {
+scoreAndStats += " | Chỉ số: " + extraStatLine;
+}
+}
+const seenBetsInMatch = new Set();
+for (let idx = 0; idx < lines.length; idx++) {
+const line = lines[idx];
+const lowerLine = line.toLowerCase();
+if (ignoreExactTexts.indexOf(lowerLine) !== -1) continue;
+const isBetLine = betKeywords.some((kw) => line.indexOf(kw) !== -1) && line.length >= 6 && line.length < 80;
+if (!isBetLine) continue;
+if (line.endsWith(".")) continue;
 if (seenBetsInMatch.has(line)) continue;
 let rawOdds = "";
 for (let k = idx + 1; k <= idx + 3 && k < lines.length; k++) {
@@ -283,23 +292,25 @@ ignoreExactTexts.indexOf(prevLine.toLowerCase()) === -1 &&
 results.push({
 sport: cfg.sportKey,
 countryLeague: countryLeague,
-status: status,
+status: formattedStatus,
 homeTeam: homeTeam,
 awayTeam: awayTeam,
 scoreAndStats: scoreAndStats,
 triggerText: triggerText,
 betPick: line,
 rawOdds: rawOdds,
-matchLink: matchLink
+matchLink: matchLink,
+isLive: isLive
 });
 }
 });
 return results;
-}, sportConfig);
+}, { cfg: sportConfig, isLive: isLiveMode });
 const formattedItems = items
 .map((it) => {
 const decimalOdds = convertAmericanToDecimal(it.rawOdds);
 if (!decimalOdds) return null;
+const stateBadge = it.isLive ? "Đang chạy ⏳" : "Sắp đá 🕒";
 return {
 sport: it.sport,
 countryLeague: it.countryLeague,
@@ -309,12 +320,12 @@ awayTeam: it.awayTeam,
 scoreAndStats: it.scoreAndStats,
 triggerText: it.triggerText,
 betPick: it.betPick,
-oddsAndResult: decimalOdds + " | Đang chạy ⏳",
+oddsAndResult: decimalOdds + " | " + stateBadge,
 matchLink: it.matchLink
 };
 })
 .filter(Boolean);
-console.log(" -> Thu duoc " + formattedItems.length + " keo Safe Bets dang da cho mon " + sportConfig.label);
+console.log(" -> Thu duoc " + formattedItems.length + " keo Safe Bets [" + modeTag + "] cho mon " + sportConfig.label);
 return formattedItems;
 }
 async function runAllSportsScraper() {
@@ -323,11 +334,12 @@ console.error("Thieu bien moi truong GAS_WEBAPP_URL hoac GAS_SECRET!");
 process.exit(1);
 }
 const host = ["scores24", "live"].join(".");
-const base = "https://" + host + "/en/trends/live/";
+const liveBase = "https://" + host + "/en/trends/live/";
+const upcomingBase = "https://" + host + "/en/trends/";
 const sportsList = [
-{ sportKey: "soccer", label: "Soccer", defaultTag: "SOCCER", periodPrefix: "H", url: base + "soccer" },
-{ sportKey: "basketball", label: "Basketball", defaultTag: "BASKETBALL", periodPrefix: "Q", url: base + "basketball" },
-{ sportKey: "tennis", label: "Tennis", defaultTag: "TENNIS", periodPrefix: "S", url: base + "tennis" }
+{ sportKey: "soccer", label: "Soccer", defaultTag: "SOCCER", periodPrefix: "H", liveUrl: liveBase + "soccer", upcomingUrl: upcomingBase + "soccer" },
+{ sportKey: "basketball", label: "Basketball", defaultTag: "BASKETBALL", periodPrefix: "Q", liveUrl: liveBase + "basketball", upcomingUrl: upcomingBase + "basketball" },
+{ sportKey: "tennis", label: "Tennis", defaultTag: "TENNIS", periodPrefix: "S", liveUrl: liveBase + "tennis", upcomingUrl: upcomingBase + "tennis" }
 ];
 const browser = await chromium.launch({
 headless: true,
@@ -341,19 +353,38 @@ locale: "en-US"
 });
 const page = await context.newPage();
 let allMatches = [];
+const seenDedupeKeys = new Set();
+// 1. Quet toan bo keo LIVE truoc (uu tien)
 for (let i = 0; i < sportsList.length; i++) {
 try {
-const sportItems = await scrapeSportPage(page, sportsList[i]);
-allMatches = allMatches.concat(sportItems);
+const liveItems = await scrapeSportPage(page, sportsList[i], true);
+liveItems.forEach((it) => {
+const dKey = (it.sport + "|" + it.homeTeam + "|" + it.awayTeam + "|" + it.betPick).toLowerCase();
+if (!seenDedupeKeys.has(dKey)) {
+seenDedupeKeys.add(dKey);
+allMatches.push(it);
+}
+});
 } catch (sportErr) {
-console.log("Canh bao khi quet " + sportsList[i].label + ": " + sportErr.message);
+console.log("Canh bao khi quet LIVE " + sportsList[i].label + ": " + sportErr.message);
 }
 }
-console.log("Tong cong tat ca 3 mon: " + allMatches.length + " keo Safe Bets Live.");
-if (allMatches.length === 0) {
-console.log("Khong co keo Safe Bets nao dang da de gui ve Google Sheets.");
-return;
+// 2. Quet tiep keo UPCOMING (Sap da)
+for (let j = 0; j < sportsList.length; j++) {
+try {
+const upItems = await scrapeSportPage(page, sportsList[j], false);
+upItems.forEach((it) => {
+const dKey = (it.sport + "|" + it.homeTeam + "|" + it.awayTeam + "|" + it.betPick).toLowerCase();
+if (!seenDedupeKeys.has(dKey)) {
+seenDedupeKeys.add(dKey);
+allMatches.push(it);
 }
+});
+} catch (upErr) {
+console.log("Canh bao khi quet UPCOMING " + sportsList[j].label + ": " + upErr.message);
+}
+}
+console.log("Tong cong tat ca 3 mon (LIVE + UPCOMING): " + allMatches.length + " keo Safe Bets.");
 const response = await fetch(WEBAPP_URL, {
 method: "POST",
 headers: { "Content-Type": "application/json" },

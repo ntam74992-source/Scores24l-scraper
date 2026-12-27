@@ -5,7 +5,7 @@ const SECRET_TOKEN = process.env.GAS_SECRET;
 
 function convertAmericanToDecimal(rawOdds) {
   const txt = String(rawOdds || "").trim();
-  if (/^\d+\.\d{2}$/.test(txt)) return txt;
+  if (new RegExp("^\\d+\\.\\d{2}$").test(txt)) return txt;
 
   const num = parseInt(txt, 10);
   if (isNaN(num) || num === 0) return "";
@@ -22,7 +22,7 @@ function getVietnamTodayAndTomorrowTags() {
   const vnNow = new Date(nowUtc.getTime() + 7 * 60 * 60 * 1000);
   const vnTomorrow = new Date(vnNow.getTime() + 24 * 60 * 60 * 1000);
 
-  const monthsEn = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const monthsEn = new Array("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec");
 
   const fmtDot = (d) => {
     const dd = String(d.getUTCDate()).padStart(2, "0");
@@ -56,13 +56,12 @@ async function dismissPopups(page) {
 }
 
 async function switchMainModeTab(page, modeName) {
-  // modeName: "Live" hoac "Pre-match"
   try {
     await dismissPopups(page);
     const tabBtn = page.locator('button:has-text("' + modeName + '"), div[role="button"]:has-text("' + modeName + '"), a:has-text("' + modeName + '")').first();
     if ((await tabBtn.count()) > 0) {
       await tabBtn.click({ timeout: 3000 }).catch(() => {});
-      await page.waitForTimeout(2200);
+      await page.waitForTimeout(2000);
       console.log("  [Chuyen Tab Chinh] -> " + modeName);
       return true;
     }
@@ -74,11 +73,9 @@ async function switchMainModeTab(page, modeName) {
 
 async function switchSportIconTab(page, sportConfig, isLiveMode) {
   await dismissPopups(page);
-  // 1. Thu bam truc tiep vao nut/the chua bieu tuong hoac ten mon tren thanh ngang
   try {
     const clicked = await page.evaluate((spLabel) => {
       const targetLow = spLabel.toLowerCase();
-      // Tim the a hoac button co href chua /trends/soccer (hoac basketball, tennis)
       const links = Array.from(document.querySelectorAll('a[href*="/trends/"]'));
       for (let i = 0; i < links.length; i++) {
         const href = (links.at(i).getAttribute("href") || "").toLowerCase();
@@ -87,7 +84,6 @@ async function switchSportIconTab(page, sportConfig, isLiveMode) {
           return "CLICKED_HREF";
         }
       }
-      // Tim theo aria-label, title hoac alt cua icon
       const icons = Array.from(document.querySelectorAll('[aria-label], [title], img[alt]'));
       for (let j = 0; j < icons.length; j++) {
         const el = icons.at(j);
@@ -102,16 +98,15 @@ async function switchSportIconTab(page, sportConfig, isLiveMode) {
     }, sportConfig.label);
 
     if (clicked !== "NOT_FOUND") {
-      await page.waitForTimeout(2200);
+      await page.waitForTimeout(2000);
       console.log("  [Chuyen Mon] -> " + sportConfig.label + " (" + clicked + ")");
       return;
     }
   } catch (e) {}
 
-  // 2. Du phong neu thanh icon thay doi DOM: Dieu huong thang URL tuong ung
   const fallbackUrl = isLiveMode ? sportConfig.liveUrl : sportConfig.upcomingUrl;
   await page.goto(fallbackUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(2200);
   await dismissPopups(page);
   console.log("  [Chuyen Mon URL du phong] -> " + sportConfig.label);
 }
@@ -176,16 +171,14 @@ async function applyLiveSafeFilters(page, sportLabel) {
 
     console.log("    [Safe Bets only - " + sportLabel + "] -> " + toggled);
     if (toggled.startsWith("CLICKED")) {
-      await page.waitForTimeout(1800);
+      await page.waitForTimeout(1600);
     }
   } catch (e2) {}
 }
 
 async function applyUpcomingSortFilter(page, sportLabel) {
-  // Bam vao nut sap xep (3 gach mui ten ben trai nut "All") -> chon "upcoming"
   try {
     const openedSort = await page.evaluate(() => {
-      // Tim nut "All" tren thanh filter, nut sort nam ngay lien truoc no
       const buttons = Array.from(document.querySelectorAll("button, div[role='button']"));
       for (let i = 0; i < buttons.length; i++) {
         const txt = (buttons.at(i).innerText || "").trim();
@@ -199,11 +192,11 @@ async function applyUpcomingSortFilter(page, sportLabel) {
     });
 
     if (openedSort !== "NOT_FOUND") {
-      await page.waitForTimeout(800);
+      await page.waitForTimeout(700);
       const upcomingOpt = page.locator('text="upcoming"').first();
       if ((await upcomingOpt.count()) > 0) {
         await upcomingOpt.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(1800);
+        await page.waitForTimeout(1600);
         console.log("    [Sap xep Pre-match - " + sportLabel + "] -> Da chon upcoming");
         return;
       }
@@ -220,14 +213,14 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
     const showMoreBtn = await page.$('button:has-text("Show more"), a:has-text("Show more")');
     if (showMoreBtn) {
       await showMoreBtn.click().catch(() => {});
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(900);
     } else {
       break;
     }
   }
 
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(700);
 
   const items = await page.evaluate(({ cfg, isLive, dTags }) => {
     const results = new Array();
@@ -248,6 +241,17 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
       "postponed", "canceled", "cancelled", "interrupted"
     );
 
+    const rxCommaSecond = new RegExp("^(\\d{1,3}(\\+\\d+)?'|OT|ET|\\d{2}:\\d{2})$");
+    const rxPeriodCode = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set \\d|Game \\d|S\\d|P1|P2|P3)$", "i");
+    const rxMinuteOnly = new RegExp("^(\\d{1,3}(\\+\\d+)?'|\\d{1,2}:\\d{2})$");
+    const rxDateTimeUp = new RegExp("(\\d{1,2}:\\d{2})\\s*[•·|-]?\\s*(\\d{1,2}\\.\\d{2}|\\d{1,2}\\s+[A-Za-z]{3})?");
+    const rxHeaderTime = new RegExp("^\\d{1,2}:\\d{2}\\s*•");
+    const rxPureDigits = new RegExp("^\\d{1,3}$");
+    const rxExtraStat = new RegExp("^\\d+:\\d+\\s*\\(\\d+:\\d+\\)$");
+    const rxSingleOdds = new RegExp("^(\\d+\\.\\d{2}|[+-]\\d{3})$");
+    const rxRangeOdds = new RegExp("^(\\d+\\.\\d{1,2})\\s*-\\s*\\d+\\.\\d{1,2}$");
+    const rxAnyNum = new RegExp("^(\\d+(\\.\\d+)?|[+-]\\d{3})$");
+
     const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
       const txt = el.innerText || "";
       const lowTxt = txt.toLowerCase();
@@ -263,14 +267,12 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
       const lines = block.innerText
         .split("\n")
         .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-
-      if (lines.length < 4) return;
-
-      let matchLink = isLive ? cfg.liveUrl : cfg.upcomingUrl;
-      const anchors = Array.from(block.querySelectorAll("a[href]"));
-      for (let a = 0; a < anchors.length; a++) {
-        const href = anchors.at(a).getAttribute("href") || "";
+.filter((s) => s.length > 0);
+if (lines.length < 4) return;
+let matchLink = isLive ? cfg.liveUrl : cfg.upcomingUrl;
+const anchors = Array.from(block.querySelectorAll("a[href]"));
+for (let a = 0; a < anchors.length; a++) {
+const href = anchors.at(a).getAttribute("href") || "";
 if (
 href &&
 href.indexOf("/trends/") === -1 &&
@@ -286,31 +288,23 @@ break;
 let status = lines.at(0) || (isLive ? "LIVE" : "");
 let leagueStartIndex = 1;
 if (isLive) {
-if (
-status.endsWith(",") &&
-lines.at(1) &&
-(/^(\d{1,3}(+\d+)?'|OT|ET|\d{2}:\d{2})$/.test(lines.at(1)) || lines.at(1).length <= 8)
-) {
-status = status + " " + lines.at(1);
+const line1 = lines.at(1) || "";
+if (status.endsWith(",") && line1 && (rxCommaSecond.test(line1) || line1.length <= 8)) {
+status = status + " " + line1;
 leagueStartIndex = 2;
-} else if (
-/^(H1|H2|1Q|2Q|3Q|4Q|Set \d|Game \d|S\d|P1|P2|P3)$/i.test(status) &&
-lines.at(1) &&
-/^(\d{1,3}(+\d+)?'|\d{1,2}:\d{2})$/.test(lines.at(1))
-) {
-status = status + ", " + lines.at(1);
+} else if (rxPeriodCode.test(status) && line1 && rxMinuteOnly.test(line1)) {
+status = status + ", " + line1;
 leagueStartIndex = 2;
 }
 const statusLower = status.toLowerCase().trim();
 if (finishedStatuses.some((st) => statusLower === st || statusLower.startsWith(st))) return;
 if (statusLower === "not started") return;
 } else {
-// LUONG UPCOMING: Bat ca 2 dinh dang "13:10 • 27 Dec" hoac "03:30 • 28.12"
 let matchedTime = "";
 let matchedDateRaw = "";
 for (let tIdx = 0; tIdx < Math.min(lines.length, 8); tIdx++) {
 const candLine = lines.at(tIdx);
-const dtMatch = candLine.match(/(\d{1,2}:\d{2})\s*[•·|-]?\s*(\d{1,2}.\d{2}|\d{1,2}\s+[A-Za-z]{3})?/);
+const dtMatch = candLine.match(rxDateTimeUp);
 if (dtMatch) {
 matchedTime = dtMatch.at(1);
 matchedDateRaw = (dtMatch.at(2) || "").toLowerCase().trim();
@@ -338,7 +332,7 @@ const formattedStatus = isLive ? ("1. LIVE | " + status) : ("2. Sắp đá | " +
 let countryLeague = cfg.defaultTag;
 for (let hIdx = 0; hIdx < Math.min(lines.length, 6); hIdx++) {
 const hLine = lines.at(hIdx);
-if (hLine.indexOf("•") !== -1 && !/^\d{1,2}:\d{2}\s*•/.test(hLine)) {
+if (hLine.indexOf("•") !== -1 && !rxHeaderTime.test(hLine)) {
 const parts = hLine.split("•").map((p) => p.trim()).filter(Boolean);
 if (parts.length >= 2) {
 countryLeague = parts.slice(1).join(" - ");
@@ -365,7 +359,7 @@ if (ignoreExactTexts.indexOf(low) !== -1) return false;
 return betKeywordsLower.some((kw) => low.indexOf(kw) !== -1) && l.length < 80;
 });
 const scoreZoneLines = firstBetIdx > 0 ? lines.slice(0, firstBetIdx) : lines.slice(0, 14);
-const scoreNums = scoreZoneLines.filter((l) => /^\d{1,3}$/.test(l));
+const scoreNums = scoreZoneLines.filter((l) => rxPureDigits.test(l));
 if (scoreNums.length >= 2 && scoreNums.length % 2 === 0) {
 const halfLen = scoreNums.length / 2;
 const homeScores = scoreNums.slice(0, halfLen);
@@ -379,7 +373,7 @@ scoreAndStats = periodList.length > 0 ? (mainScore + " [" + periodList.join(", "
 } else if (scoreNums.length >= 2) {
 scoreAndStats = scoreNums.at(0) + " - " + scoreNums.at(1);
 }
-const extraStatLine = lines.find((l) => /^\d+:\d+\s*\d+:\d+$/.test(l));
+const extraStatLine = lines.find((l) => rxExtraStat.test(l));
 if (extraStatLine) {
 scoreAndStats += " | Chỉ số: " + extraStatLine;
 }
@@ -397,12 +391,11 @@ if (seenBetsInMatch.has(line)) continue;
 let rawOdds = "";
 for (let k = idx + 1; k <= idx + 3 && k < lines.length; k++) {
 const oddsCandidate = lines.at(k);
-if (/^(\d+.\d{2}|[+-]\d{3})$/.test(oddsCandidate)) {
+if (rxSingleOdds.test(oddsCandidate)) {
 rawOdds = oddsCandidate;
 break;
 }
-// Bat them dinh dang khoang Odds (VD: "1.63 - 1.7") neu co -> lay moc dau tien
-const rangeMatch = oddsCandidate.match(/^(\d+.\d{1,2})\s*-\s*\d+.\d{1,2}$/);
+const rangeMatch = oddsCandidate.match(rxRangeOdds);
 if (rangeMatch) {
 rawOdds = parseFloat(rangeMatch.at(1)).toFixed(2);
 break;
@@ -418,7 +411,7 @@ triggerText = nextLine;
 } else if (
 prevLine.length > 10 &&
 ignoreExactTexts.indexOf(prevLine.toLowerCase()) === -1 &&
-!/^(\d+(.\d+)?|[+-]\d{3})$/.test(prevLine) &&
+!rxAnyNum.test(prevLine) &&
 prevLine.indexOf(homeTeam) === -1
 ) {
 triggerText = prevLine;
@@ -499,7 +492,6 @@ locale: "en-US"
 const page = await context.newPage();
 let allMatches = new Array();
 const seenDedupeKeys = new Set();
-// Mo 1 phien duy nhat tai trang Trends chinh
 await page.goto(liveBase + "soccer", { waitUntil: "domcontentloaded", timeout: 45000 });
 await page.waitForSelector("img[alt]", { timeout: 10000 }).catch(() => {});
 await page.waitForTimeout(2000);

@@ -5,7 +5,7 @@ const SECRET_TOKEN = process.env.GAS_SECRET;
 
 function convertAmericanToDecimal(rawOdds) {
   const txt = String(rawOdds || "").trim();
-  if (new RegExp("^\\d+\\.\\d{2}$").test(txt)) return txt;
+  if (/^\d+\.\d{2}$/.test(txt)) return txt;
 
   const num = parseInt(txt, 10);
   if (isNaN(num) || num === 0) return "";
@@ -22,7 +22,7 @@ function getVietnamTodayAndTomorrowTags() {
   const vnNow = new Date(nowUtc.getTime() + 7 * 60 * 60 * 1000);
   const vnTomorrow = new Date(vnNow.getTime() + 24 * 60 * 60 * 1000);
 
-  const monthsEn = new Array("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec");
+  const monthsEn = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
   const fmtDot = (d) => {
     const dd = String(d.getUTCDate()).padStart(2, "0");
@@ -56,12 +56,13 @@ async function dismissPopups(page) {
 }
 
 async function switchMainModeTab(page, modeName) {
+  // modeName: "Live" hoac "Pre-match"
   try {
     await dismissPopups(page);
     const tabBtn = page.locator('button:has-text("' + modeName + '"), div[role="button"]:has-text("' + modeName + '"), a:has-text("' + modeName + '")').first();
     if ((await tabBtn.count()) > 0) {
       await tabBtn.click({ timeout: 3000 }).catch(() => {});
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(2200);
       console.log("  [Chuyen Tab Chinh] -> " + modeName);
       return true;
     }
@@ -73,17 +74,24 @@ async function switchMainModeTab(page, modeName) {
 
 async function switchSportIconTab(page, sportConfig, isLiveMode) {
   await dismissPopups(page);
+  const targetSlug = "/" + sportConfig.sportKey;
+
+  // 1. Bam truc tiep vao icon mon tren thanh ngang (ngay sau nut "All")
   try {
-    const clicked = await page.evaluate((spLabel) => {
+    const clicked = await page.evaluate(({ spLabel, spKey, sportPosIndex }) => {
       const targetLow = spLabel.toLowerCase();
+
+      // Cach A: Tim the a co href chua /trends/.../soccer (hoac basketball, tennis)
       const links = Array.from(document.querySelectorAll('a[href*="/trends/"]'));
       for (let i = 0; i < links.length; i++) {
         const href = (links.at(i).getAttribute("href") || "").toLowerCase();
-        if (href.endsWith("/" + targetLow) || href.endsWith("/" + targetLow + "/")) {
+        if (href.endsWith("/" + spKey) || href.endsWith("/" + spKey + "/")) {
           links.at(i).click();
           return "CLICKED_HREF";
         }
       }
+
+      // Cach B: Tim theo aria-label, title hoac alt cua icon
       const icons = Array.from(document.querySelectorAll('[aria-label], [title], img[alt]'));
       for (let j = 0; j < icons.length; j++) {
         const el = icons.at(j);
@@ -91,45 +99,47 @@ async function switchSportIconTab(page, sportConfig, isLiveMode) {
         if (val === targetLow || val.indexOf(targetLow) !== -1) {
           const clickable = el.closest("button, a, div[role='button']") || el;
           clickable.click();
-          return "CLICKED_ICON";
+          return "CLICKED_ICON_ATTR";
         }
       }
+
+      // Cach C: Tim thanh ngang chua nut "All" va bam dung icon theo thu tu (Soccer=1, Basketball=2, Tennis=3)
+      const allBtns = Array.from(document.querySelectorAll("button, a, div[role='button']"));
+      const allTab = allBtns.find((b) => (b.innerText || "").trim() === "All" && b.parentElement);
+      if (allTab && allTab.parentElement) {
+        const siblings = Array.from(allTab.parentElement.querySelectorAll("button, a, div[role='button']"));
+        const allIdx = siblings.indexOf(allTab);
+        if (allIdx !== -1 && siblings.at(allIdx + sportPosIndex)) {
+          siblings.at(allIdx + sportPosIndex).click();
+          return "CLICKED_BAR_INDEX_" + (allIdx + sportPosIndex);
+        }
+      }
+
       return "NOT_FOUND";
-    }, sportConfig.label);
+    }, { spLabel: sportConfig.label, spKey: sportConfig.sportKey, sportPosIndex: sportConfig.barIndex });
 
     if (clicked !== "NOT_FOUND") {
-      await page.waitForTimeout(2000);
-      console.log("  [Chuyen Mon] -> " + sportConfig.label + " (" + clicked + ")");
-      return;
+      await page.waitForTimeout(2400);
+      const currentUrl = page.url().toLowerCase();
+      if (currentUrl.indexOf(targetSlug) !== -1) {
+        console.log("  [Chuyen Mon] -> " + sportConfig.label + " (" + clicked + " | URL xac nhan: " + targetSlug + ")");
+        return;
+      }
+      console.log("  [Canh bao] Da bam " + clicked + " nhung URL chua doi sang " + targetSlug + " (" + currentUrl + "), chuyen sang URL chuyen biet...");
     }
   } catch (e) {}
 
+  // 2. Du phong chac chan 100%: Dieu huong thang URL chuyen biet cua mon do
   const fallbackUrl = isLiveMode ? sportConfig.liveUrl : sportConfig.upcomingUrl;
   await page.goto(fallbackUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(2500);
   await dismissPopups(page);
-  console.log("  [Chuyen Mon URL du phong] -> " + sportConfig.label);
+  console.log("  [Chuyen Mon URL chuyen biet] -> " + sportConfig.label + " (" + fallbackUrl + ")");
 }
 
-async function applyLiveSafeFilters(page, sportLabel) {
+async function setSafeBetsSwitch(page, shouldEnable, sportLabel) {
   try {
-    const activeDropdown = page.locator('button:has-text("Active"), div[role="button"]:has-text("Active")').first();
-    if ((await activeDropdown.count()) === 0) {
-      const firstFilterBtn = page.locator('button:has-text("All"), button:has-text("Ended"), div[role="button"]:has-text("All")').first();
-      if ((await firstFilterBtn.count()) > 0) {
-        await firstFilterBtn.click().catch(() => {});
-        await page.waitForTimeout(600);
-        const activeOption = page.locator('text="Active"').first();
-        if ((await activeOption.count()) > 0) {
-          await activeOption.click().catch(() => {});
-          await page.waitForTimeout(1000);
-        }
-      }
-    }
-  } catch (e1) {}
-
-  try {
-    const toggled = await page.evaluate(() => {
+    const toggled = await page.evaluate((wantOn) => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
       let labelEl = null;
       let node;
@@ -149,34 +159,61 @@ async function applyLiveSafeFilters(page, sportLabel) {
         const switchRole = container.querySelector('[role="switch"]');
 
         if (switchInput) {
-          if (!switchInput.checked) {
+          if (switchInput.checked !== wantOn) {
             switchInput.click();
-            return "CLICKED_INPUT";
+            return wantOn ? "TURNED_ON" : "TURNED_OFF";
           }
-          return "ALREADY_ON";
+          return wantOn ? "ALREADY_ON" : "ALREADY_OFF";
         }
         if (switchRole) {
-          const ariaChecked = switchRole.getAttribute("aria-checked");
-          if (ariaChecked !== "true") {
+          const isChecked = switchRole.getAttribute("aria-checked") === "true";
+          if (isChecked !== wantOn) {
             switchRole.click();
-            return "CLICKED_ROLE_SWITCH";
+            return wantOn ? "TURNED_ON" : "TURNED_OFF";
           }
-          return "ALREADY_ON";
+          return wantOn ? "ALREADY_ON" : "ALREADY_OFF";
         }
       }
 
-      labelEl.click();
-      return "CLICKED_LABEL";
-    });
+      if (wantOn) {
+        labelEl.click();
+        return "CLICKED_LABEL";
+      }
+      return "SKIPPED";
+    }, shouldEnable);
 
-    console.log("    [Safe Bets only - " + sportLabel + "] -> " + toggled);
-    if (toggled.startsWith("CLICKED")) {
-      await page.waitForTimeout(1600);
+    console.log("    [Safe Bets only (" + (shouldEnable ? "BAT" : "TAT") + ") - " + sportLabel + "] -> " + toggled);
+    if (toggled === "TURNED_ON" || toggled === "TURNED_OFF" || toggled === "CLICKED_LABEL") {
+      await page.waitForTimeout(1800);
     }
-  } catch (e2) {}
+  } catch (e) {}
+}
+
+async function applyLiveSafeFilters(page, sportLabel) {
+  try {
+    const activeDropdown = page.locator('button:has-text("Active"), div[role="button"]:has-text("Active")').first();
+    if ((await activeDropdown.count()) === 0) {
+      const firstFilterBtn = page.locator('button:has-text("All"), button:has-text("Ended"), div[role="button"]:has-text("All")').first();
+      if ((await firstFilterBtn.count()) > 0) {
+        await firstFilterBtn.click().catch(() => {});
+        await page.waitForTimeout(600);
+        const activeOption = page.locator('text="Active"').first();
+        if ((await activeOption.count()) > 0) {
+          await activeOption.click().catch(() => {});
+          await page.waitForTimeout(1000);
+        }
+      }
+    }
+  } catch (e1) {}
+
+  await setSafeBetsSwitch(page, true, sportLabel);
 }
 
 async function applyUpcomingSortFilter(page, sportLabel) {
+  // Dam bao tat Safe Bets only khi quet Pre-match de lay du keo sap da
+  await setSafeBetsSwitch(page, false, sportLabel);
+
+  // Bam vao nut sap xep (3 gach mui ten ben trai nut "All") -> chon "upcoming"
   try {
     const openedSort = await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll("button, div[role='button']"));
@@ -192,11 +229,11 @@ async function applyUpcomingSortFilter(page, sportLabel) {
     });
 
     if (openedSort !== "NOT_FOUND") {
-      await page.waitForTimeout(700);
+      await page.waitForTimeout(800);
       const upcomingOpt = page.locator('text="upcoming"').first();
       if ((await upcomingOpt.count()) > 0) {
         await upcomingOpt.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(1600);
+        await page.waitForTimeout(1800);
         console.log("    [Sap xep Pre-match - " + sportLabel + "] -> Da chon upcoming");
         return;
       }
@@ -213,60 +250,44 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
     const showMoreBtn = await page.$('button:has-text("Show more"), a:has-text("Show more")');
     if (showMoreBtn) {
       await showMoreBtn.click().catch(() => {});
-      await page.waitForTimeout(900);
+      await page.waitForTimeout(1000);
     } else {
       break;
     }
   }
 
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(800);
 
   const items = await page.evaluate(({ cfg, isLive, dTags }) => {
-    const results = new Array();
-    const betKeywordsLower = new Array(
-      "to win", "won", "lost", "total", "corners", "both teams", "handicap",
-      "over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half",
-      "points", "games", "sets", "goals", "draw"
-    );
-
-    const ignoreExactTexts = new Array(
-      "halftime", "half time", "ended", "interrupted", "postponed",
-      "live", "not started", "show more", "overtime", "penalties", "on pen.",
-      "safe bets only", "active", "pre-match", "match result", "trends", "upcoming"
-    );
-
-    const finishedStatuses = new Array(
-      "ended", "finished", "ft", "aet", "after penalties",
-      "postponed", "canceled", "cancelled", "interrupted"
-    );
-
-    const rxCommaSecond = new RegExp("^(\\d{1,3}(\\+\\d+)?'|OT|ET|\\d{2}:\\d{2})$");
-    const rxPeriodCode = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set \\d|Game \\d|S\\d|P1|P2|P3)$", "i");
-    const rxMinuteOnly = new RegExp("^(\\d{1,3}(\\+\\d+)?'|\\d{1,2}:\\d{2})$");
-    const rxDateTimeUp = new RegExp("(\\d{1,2}:\\d{2})\\s*[•·|-]?\\s*(\\d{1,2}\\.\\d{2}|\\d{1,2}\\s+[A-Za-z]{3})?");
-    const rxHeaderTime = new RegExp("^\\d{1,2}:\\d{2}\\s*•");
-    const rxPureDigits = new RegExp("^\\d{1,3}$");
-    const rxExtraStat = new RegExp("^\\d+:\\d+\\s*\\(\\d+:\\d+\\)$");
-    const rxSingleOdds = new RegExp("^(\\d+\\.\\d{2}|[+-]\\d{3})$");
-    const rxRangeOdds = new RegExp("^(\\d+\\.\\d{1,2})\\s*-\\s*\\d+\\.\\d{1,2}$");
-    const rxAnyNum = new RegExp("^(\\d+(\\.\\d+)?|[+-]\\d{3})$");
-
-    const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
-      const txt = el.innerText || "";
-      const lowTxt = txt.toLowerCase();
-      const hasKeyword = betKeywordsLower.some((kw) => lowTxt.indexOf(kw) !== -1);
-      return hasKeyword && el.querySelectorAll("img").length >= 2 && txt.length < 1800;
-    });
-
-    const matchBlocks = allCards.filter((el) => {
-      return !allCards.some((other) => other !== el && other.contains(el));
-    });
-
-    matchBlocks.forEach((block) => {
-      const lines = block.innerText
-        .split("\n")
-        .map((s) => s.trim())
+const results = new Array();
+const betKeywordsLower = new Array(
+"to win", "won", "lost", "total", "corners", "both teams", "handicap",
+"over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half",
+"points", "games", "sets", "goals", "draw"
+);
+const ignoreExactTexts = new Array(
+"halftime", "half time", "ended", "interrupted", "postponed",
+"live", "not started", "show more", "overtime", "penalties", "on pen.",
+"safe bets only", "active", "pre-match", "match result", "trends", "upcoming"
+);
+const finishedStatuses = new Array(
+"ended", "finished", "ft", "aet", "after penalties",
+"postponed", "canceled", "cancelled", "interrupted"
+);
+const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
+const txt = el.innerText || "";
+const lowTxt = txt.toLowerCase();
+const hasKeyword = betKeywordsLower.some((kw) => lowTxt.indexOf(kw) !== -1);
+return hasKeyword && el.querySelectorAll("img").length >= 2 && txt.length < 1800;
+});
+const matchBlocks = allCards.filter((el) => {
+return !allCards.some((other) => other !== el && other.contains(el));
+});
+matchBlocks.forEach((block) => {
+const lines = block.innerText
+.split("\n")
+.map((s) => s.trim())
 .filter((s) => s.length > 0);
 if (lines.length < 4) return;
 let matchLink = isLive ? cfg.liveUrl : cfg.upcomingUrl;
@@ -286,15 +307,19 @@ break;
 }
 }
 let status = lines.at(0) || (isLive ? "LIVE" : "");
-let leagueStartIndex = 1;
 if (isLive) {
-const line1 = lines.at(1) || "";
-if (status.endsWith(",") && line1 && (rxCommaSecond.test(line1) || line1.length <= 8)) {
-status = status + " " + line1;
-leagueStartIndex = 2;
-} else if (rxPeriodCode.test(status) && line1 && rxMinuteOnly.test(line1)) {
-status = status + ", " + line1;
-leagueStartIndex = 2;
+if (
+status.endsWith(",") &&
+lines.at(1) &&
+(/^(\d{1,3}(+\d+)?'|OT|ET|\d{2}:\d{2})$/.test(lines.at(1)) || lines.at(1).length <= 8)
+) {
+status = status + " " + lines.at(1);
+} else if (
+/^(H1|H2|1Q|2Q|3Q|4Q|Set \d|Game \d|S\d|P1|P2|P3)$/i.test(status) &&
+lines.at(1) &&
+/^(\d{1,3}(+\d+)?'|\d{1,2}:\d{2})$/.test(lines.at(1))
+) {
+status = status + ", " + lines.at(1);
 }
 const statusLower = status.toLowerCase().trim();
 if (finishedStatuses.some((st) => statusLower === st || statusLower.startsWith(st))) return;
@@ -304,7 +329,7 @@ let matchedTime = "";
 let matchedDateRaw = "";
 for (let tIdx = 0; tIdx < Math.min(lines.length, 8); tIdx++) {
 const candLine = lines.at(tIdx);
-const dtMatch = candLine.match(rxDateTimeUp);
+const dtMatch = candLine.match(/(\d{1,2}:\d{2})\s*[•·|-]?\s*(\d{1,2}.\d{2}|\d{1,2}\s+[A-Za-z]{3})?/);
 if (dtMatch) {
 matchedTime = dtMatch.at(1);
 matchedDateRaw = (dtMatch.at(2) || "").toLowerCase().trim();
@@ -326,13 +351,12 @@ status = matchedTime + " (" + matchedDateRaw + ")";
 } else {
 status = matchedTime;
 }
-leagueStartIndex = 0;
 }
 const formattedStatus = isLive ? ("1. LIVE | " + status) : ("2. Sắp đá | " + status);
 let countryLeague = cfg.defaultTag;
 for (let hIdx = 0; hIdx < Math.min(lines.length, 6); hIdx++) {
 const hLine = lines.at(hIdx);
-if (hLine.indexOf("•") !== -1 && !rxHeaderTime.test(hLine)) {
+if (hLine.indexOf("•") !== -1 && !/^\d{1,2}:\d{2}\s*•/.test(hLine)) {
 const parts = hLine.split("•").map((p) => p.trim()).filter(Boolean);
 if (parts.length >= 2) {
 countryLeague = parts.slice(1).join(" - ");
@@ -359,7 +383,7 @@ if (ignoreExactTexts.indexOf(low) !== -1) return false;
 return betKeywordsLower.some((kw) => low.indexOf(kw) !== -1) && l.length < 80;
 });
 const scoreZoneLines = firstBetIdx > 0 ? lines.slice(0, firstBetIdx) : lines.slice(0, 14);
-const scoreNums = scoreZoneLines.filter((l) => rxPureDigits.test(l));
+const scoreNums = scoreZoneLines.filter((l) => /^\d{1,3}$/.test(l));
 if (scoreNums.length >= 2 && scoreNums.length % 2 === 0) {
 const halfLen = scoreNums.length / 2;
 const homeScores = scoreNums.slice(0, halfLen);
@@ -373,7 +397,7 @@ scoreAndStats = periodList.length > 0 ? (mainScore + " [" + periodList.join(", "
 } else if (scoreNums.length >= 2) {
 scoreAndStats = scoreNums.at(0) + " - " + scoreNums.at(1);
 }
-const extraStatLine = lines.find((l) => rxExtraStat.test(l));
+const extraStatLine = lines.find((l) => /^\d+:\d+\s*\d+:\d+$/.test(l));
 if (extraStatLine) {
 scoreAndStats += " | Chỉ số: " + extraStatLine;
 }
@@ -391,11 +415,11 @@ if (seenBetsInMatch.has(line)) continue;
 let rawOdds = "";
 for (let k = idx + 1; k <= idx + 3 && k < lines.length; k++) {
 const oddsCandidate = lines.at(k);
-if (rxSingleOdds.test(oddsCandidate)) {
+if (/^(\d+.\d{2}|[+-]\d{3})$/.test(oddsCandidate)) {
 rawOdds = oddsCandidate;
 break;
 }
-const rangeMatch = oddsCandidate.match(rxRangeOdds);
+const rangeMatch = oddsCandidate.match(/^(\d+.\d{1,2})\s*-\s*\d+.\d{1,2}$/);
 if (rangeMatch) {
 rawOdds = parseFloat(rangeMatch.at(1)).toFixed(2);
 break;
@@ -411,7 +435,7 @@ triggerText = nextLine;
 } else if (
 prevLine.length > 10 &&
 ignoreExactTexts.indexOf(prevLine.toLowerCase()) === -1 &&
-!rxAnyNum.test(prevLine) &&
+!/^(\d+(.\d+)?|[+-]\d{3})$/.test(prevLine) &&
 prevLine.indexOf(homeTeam) === -1
 ) {
 triggerText = prevLine;
@@ -472,12 +496,13 @@ process.exit(1);
 const dateTags = getVietnamTodayAndTomorrowTags();
 console.log("Khung ngay quet (GMT+7): Hom nay = " + dateTags.todayText + " (" + dateTags.todayDot + ") | Rang sang mai = " + dateTags.tomorrowText + " (<= 06:30)");
 const host = ["scores24", "live"].join(".");
-const liveBase = "https://" + host + "/en/trends/live/";
+const liveRoot = "https://" + host + "/en/trends/live";
+const liveBase = liveRoot + "/";
 const upcomingBase = "https://" + host + "/en/trends/";
 const sportsList = new Array(
-{ sportKey: "soccer", label: "Soccer", defaultTag: "SOCCER", periodPrefix: "H", liveUrl: liveBase + "soccer", upcomingUrl: upcomingBase + "soccer" },
-{ sportKey: "basketball", label: "Basketball", defaultTag: "BASKETBALL", periodPrefix: "Q", liveUrl: liveBase + "basketball", upcomingUrl: upcomingBase + "basketball" },
-{ sportKey: "tennis", label: "Tennis", defaultTag: "TENNIS", periodPrefix: "S", liveUrl: liveBase + "tennis", upcomingUrl: upcomingBase + "tennis" }
+{ sportKey: "soccer", label: "Soccer", barIndex: 1, defaultTag: "SOCCER", periodPrefix: "H", liveUrl: liveBase + "soccer", upcomingUrl: upcomingBase + "soccer" },
+{ sportKey: "basketball", label: "Basketball", barIndex: 2, defaultTag: "BASKETBALL", periodPrefix: "Q", liveUrl: liveBase + "basketball", upcomingUrl: upcomingBase + "basketball" },
+{ sportKey: "tennis", label: "Tennis", barIndex: 3, defaultTag: "TENNIS", periodPrefix: "S", liveUrl: liveBase + "tennis", upcomingUrl: upcomingBase + "tennis" }
 );
 const browser = await chromium.launch({
 headless: true,
@@ -492,18 +517,19 @@ locale: "en-US"
 const page = await context.newPage();
 let allMatches = new Array();
 const seenDedupeKeys = new Set();
-await page.goto(liveBase + "soccer", { waitUntil: "domcontentloaded", timeout: 45000 });
+// Mo 1 phien duy nhat tai trang Trends chinh (mac dinh dang o tab "All")
+await page.goto(liveRoot, { waitUntil: "domcontentloaded", timeout: 45000 });
 await page.waitForSelector("img[alt]", { timeout: 10000 }).catch(() => {});
 await page.waitForTimeout(2000);
 await dismissPopups(page);
 // =========================================================================
-// LUOT 1 (3 LAN BAM): TAB "LIVE" -> SOCCER -> BASKETBALL -> TENNIS
+// LUOT 1 (3 LAN BAM): TAB "LIVE" -> BAM CHU DONG SOCCER -> BASKETBALL -> TENNIS
 // =========================================================================
 await switchMainModeTab(page, "Live");
 for (let i = 0; i < sportsList.length; i++) {
 const sp = sportsList.at(i);
 try {
-if (i > 0) await switchSportIconTab(page, sp, true);
+await switchSportIconTab(page, sp, true);
 await applyLiveSafeFilters(page, sp.label);
 const liveItems = await extractCurrentViewMatches(page, sp, true, dateTags);
 liveItems.forEach((it) => {

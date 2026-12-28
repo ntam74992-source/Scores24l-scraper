@@ -5,7 +5,7 @@ const SECRET_TOKEN = process.env.GAS_SECRET;
 
 function convertAmericanToDecimal(rawOdds) {
   const txt = String(rawOdds || "").trim();
-  if (new RegExp("^\\d+\\.\\d{2}$").test(txt)) return txt;
+  if (new RegExp("^[0-9]+\\.[0-9]{2}$").test(txt)) return txt;
 
   const num = parseInt(txt, 10);
   if (isNaN(num) || num === 0) return "";
@@ -269,16 +269,16 @@ const finishedStatuses = new Array(
 "ended", "finished", "ft", "aet", "after penalties",
 "postponed", "canceled", "cancelled", "interrupted"
 );
-const reMinuteSuffix = new RegExp("^(\d{1,3}(\+\d+)?'|OT|ET|\d{2}:\d{2})$");
-const rePeriodPrefix = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set \d|Game \d|S\d|P1|P2|P3)$", "i");
-const rePeriodMinute = new RegExp("^(\d{1,3}(\+\d+)?'|\d{1,2}:\d{2})$");
-const reDateTime = new RegExp("(\d{1,2}:\d{2})\s*[•·|-]?\s*(\d{1,2}\.\d{2}|\d{1,2}\s+[A-Za-z]{3})?");
-const reTimePrefixDot = new RegExp("^\d{1,2}:\d{2}\s*•");
-const reScoreNum = new RegExp("^\d{1,3}$");
-const reExtraStats = new RegExp("^\d+:\d+\s*\d+:\d+$");
-const reSingleOdds = new RegExp("^(\d+\.\d{2}|[+-]\d{3})$");
-const reRangeOdds = new RegExp("^(\d+\.\d{1,2})\s*-\s*\d+\.\d{1,2}$");
-const reAnyNum = new RegExp("^(\d+(\.\d+)?|[+-]\d{3})$");
+const reMinuteSuffix = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|OT|ET|[0-9]{2}:[0-9]{2})$");
+const rePeriodPrefix = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set [0-9]|Game [0-9]|S[0-9]|P1|P2|P3)$", "i");
+const rePeriodMinute = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|[0-9]{1,2}:[0-9]{2})$");
+const reDateTime = new RegExp("([0-9]{1,2}:[0-9]{2})\s*[•·|-]?\s*([0-9]{1,2}\.[0-9]{2}|[0-9]{1,2}\s+[A-Za-z]{3})?");
+const reTimePrefixDot = new RegExp("^[0-9]{1,2}:[0-9]{2}\s*•");
+const reScoreNum = new RegExp("^[0-9]{1,3}$");
+const reExtraStats = new RegExp("^[0-9]+:[0-9]+\s*[0-9]+:[0-9]+$");
+const reSingleOdds = new RegExp("^([0-9]+\.[0-9]{2}|[+-][0-9]{3})$");
+const reRangeOdds = new RegExp("^([0-9]+\.[0-9]{1,2})\s*-\s*[0-9]+\.[0-9]{1,2}$");
+const reAnyNum = new RegExp("^([0-9]+(?:\.[0-9]+)?|[+-][0-9]{3})$");
 const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
 const txt = el.innerText || "";
 const lowTxt = txt.toLowerCase();

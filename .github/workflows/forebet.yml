@@ -5,10 +5,14 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
+concurrency:
+  group: scores24-scraper-group
+  cancel-in-progress: true
+
 jobs:
   scrape-scores24:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
 
     steps:
       - name: Checkout repository
@@ -19,13 +23,14 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright & Chromium
         run: |
           npm init -y
           npm install playwright
-          npx playwright install chromium --with-deps
+          npx playwright install chromium
+          npx playwright install-deps chromium
 
-      - name: Run Scores24 Live Trends Scraper
+      - name: Run Scores24 Multi-Sport Scraper (V6.4)
         env:
           GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL }}
           GAS_SECRET: ${{ secrets.GAS_SECRET }}

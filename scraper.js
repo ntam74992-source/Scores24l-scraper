@@ -41,31 +41,30 @@ function getVietnamTodayAndTomorrowTags() {
   };
 }
 
-async function purgeAdsAndPopups(page) {
+async function dismissCookieOnly(page) {
   try {
     await page.keyboard.press("Escape").catch(() => {});
-    await page.evaluate(() => {
-      document.querySelectorAll("iframe, ins, [class*='banner'], [class*='promo'], [id*='banner'], [class*='popup'], [class*='modal']").forEach((el) => {
-        if (!el.closest("main")) el.remove();
-      });
-      document.querySelectorAll("div, section, aside").forEach((el) => {
-        if (el.closest("main")) return;
-        const st = window.getComputedStyle(el);
-        if ((st.position === "fixed" || st.position === "sticky") && el.offsetHeight > 30) {
-          el.remove();
-        }
-      });
-      const okBtn = Array.from(document.querySelectorAll("button")).find((b) => (b.innerText || "").trim() === "OK");
-      if (okBtn) okBtn.click();
-    });
+    const okBtn = page.locator('button:has-text("OK")').first();
+    if ((await okBtn.count()) > 0) await okBtn.click({ timeout: 600 }).catch(() => {});
   } catch (e) {}
 }
 
-async function configureFooterOddsAndGmt7(page, firstUrl) {
+async function waitForCloudflarePass(page) {
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    const title = (await page.title().catch(() => "")) || "";
+    const bodyTxt = await page.evaluate(() => (document.body ? document.body.innerText.slice(0, 300) : "")).catch(() => "");
+    if (title.toLowerCase().indexOf("just a moment") !== -1 || bodyTxt.toLowerCase().indexOf("verify you are human") !== -1) {
+      console.log("  [Cloudflare] Dang cho xac thuc tu nhien lan " + attempt + "/6...");
+      await page.waitForTimeout(3000);
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function configureFooterOddsAndGmt7(page) {
   try {
-    await page.goto(firstUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
-    await page.waitForTimeout(2500);
-    await purgeAdsAndPopups(page);
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(1000);
 
@@ -79,8 +78,6 @@ async function configureFooterOddsAndGmt7(page, firstUrl) {
         await page.waitForTimeout(1200);
         console.log("  [Cai dat Chan trang] -> Da chuyen Odds sang EU");
       }
-    } else {
-      console.log("  [Cai dat Chan trang] -> Odds da o EU hoac khong thay US");
     }
 
     const tzBtn = page.locator('footer button:has-text("(GMT"), footer div[role="button"]:has-text("(GMT")').first();
@@ -99,11 +96,24 @@ async function configureFooterOddsAndGmt7(page, firstUrl) {
     }
 
     await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(500);
   } catch (e) {}
 }
 
-async function selectSportInLivePage(page, sportConfig) {
-  await purgeAdsAndPopups(page);
+async function clickMainTab(page, tabLabel) {
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const tabLoc = page.locator('main button:has-text("' + tabLabel + '"), main div[role="button"]:has-text("' + tabLabel + '"), main a:has-text("' + tabLabel + '")').first();
+    if ((await tabLoc.count()) > 0) {
+      await tabLoc.click({ timeout: 2500 }).catch(() => {});
+      await page.waitForTimeout(2000);
+      console.log("  [Chuyen Tab] -> " + tabLabel);
+    }
+  } catch (e) {}
+}
+
+async function selectSportBarIcon(page, sportConfig) {
+  await page.evaluate(() => window.scrollTo(0, 0));
   const clicked = await page.evaluate(({ barIdx, spLabel }) => {
     const root = document.querySelector("main") || document.body;
     const allNodes = Array.from(root.querySelectorAll("button, a, div[role='button'], div, span"));
@@ -119,15 +129,14 @@ async function selectSportInLivePage(page, sportConfig) {
         target.click();
         const inner = target.querySelector("a, button, div[role='button']");
         if (inner && inner.click) inner.click();
-        return "CLICKED_BAR_" + spLabel;
+        return "CLICKED_" + spLabel;
       }
     }
     return "NOT_FOUND";
-  }, { barIdx: sportConfig.liveBarIdx, spLabel: sportConfig.label });
+  }, { barIdx: sportConfig.barIdx, spLabel: sportConfig.label });
 
-  console.log("    [Chon mon Live] -> " + clicked);
+  console.log("    [Chon Mon] -> " + clicked);
   await page.waitForTimeout(2200);
-  await purgeAdsAndPopups(page);
 }
 
 async function applyLiveFilters(page, sportLabel) {
@@ -178,7 +187,6 @@ async function applyLiveFilters(page, sportLabel) {
     if (toggled === "TURNED_ON") await page.waitForTimeout(1800);
   } catch (e) {}
 
-  await purgeAdsAndPopups(page);
   await page.evaluate(() => window.scrollTo(0, 0));
 }
 
@@ -220,7 +228,6 @@ async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
 
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(800);
-    await purgeAdsAndPopups(page);
 
     const moreBtn = page.locator('main button:has-text("Show more"), main a:has-text("Show more")').first();
     if ((await moreBtn.count()) > 0) {
@@ -236,17 +243,16 @@ async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
 }
 
 async function applyPrematchSortThenToday(page, sportLabel) {
-  await purgeAdsAndPopups(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
 
-  // BUOC 1: BAM SAP XEP (UPCOMING) TRUOC
   try {
     await page.evaluate(() => {
       const root = document.querySelector("main") || document.body;
-      const marketsNode = Array.from(root.querySelectorAll("*")).find((el) => (el.innerText || "").trim() === "Markets" && el.children.length === 0);
-      if (!marketsNode) return;
-      let bar = marketsNode.parentElement;
-      for (let up = 0; up < 5; up++) {
-        if (!bar) break;
+const marketsNode = Array.from(root.querySelectorAll("*")).find((el) => (el.innerText || "").trim() === "Markets" && el.children.length === 0);
+if (!marketsNode) return;
+let bar = marketsNode.parentElement;
+for (let up = 0; up < 5; up++) {
+if (!bar) break;
 if ((bar.innerText || "").indexOf("Tournaments") !== -1 && bar.firstElementChild) {
 bar.firstElementChild.setAttribute("data-codenew-sort", "1");
 break;
@@ -263,17 +269,9 @@ if ((await upOpt.count()) > 0) {
 await upOpt.click({ timeout: 2500 });
 await page.waitForTimeout(1800);
 console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> DA CHON UPCOMING");
-} else {
-console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> Da bam icon nhung khong thay chu upcoming");
 }
-} else {
-console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> Khong tim thay nut sort");
 }
-} catch (e) {
-console.log("    [Loi Buoc 1 Sap xep - " + sportLabel + "]: " + e.message);
-}
-await purgeAdsAndPopups(page);
-// BUOC 2: BAM DATE -> CHON TODAY SAU
+} catch (e) {}
 try {
 const dateBtn = page.locator('main button:has-text("Date"), main div[role="button"]:has-text("Date")').first();
 if ((await dateBtn.count()) > 0) {
@@ -284,16 +282,9 @@ if ((await todayOpt.count()) > 0) {
 await todayOpt.click({ timeout: 2500 });
 await page.waitForTimeout(1800);
 console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> DA CHON TODAY");
-} else {
-console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Da mo Date nhung khong thay Today");
 }
-} else {
-console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Khong tim thay nut Date");
 }
-} catch (e) {
-console.log("    [Loi Buoc 2 Loc Ngay - " + sportLabel + "]: " + e.message);
-}
-await purgeAdsAndPopups(page);
+} catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
 }
 async function extractMatchesFromPage(page, sportConfig, isLiveMode, dateTags) {
@@ -440,42 +431,40 @@ const host = new Array("scores24", "live").join(".");
 const liveRoot = "https://" + host + "/en/trends/live";
 const upcomingBase = "https://" + host + "/en/trends/";
 const sportsList = new Array(
-{ sportKey: "soccer", label: "Soccer", liveBarIdx: 1, defaultTag: "SOCCER", periodPrefix: "H", liveUrl: liveRoot, upcomingUrl: upcomingBase + "soccer" },
-{ sportKey: "basketball", label: "Basketball", liveBarIdx: 2, defaultTag: "BASKETBALL", periodPrefix: "Q", liveUrl: liveRoot, upcomingUrl: upcomingBase + "basketball" },
-{ sportKey: "tennis", label: "Tennis", liveBarIdx: 3, defaultTag: "TENNIS", periodPrefix: "S", liveUrl: liveRoot, upcomingUrl: upcomingBase + "tennis" }
+{ sportKey: "soccer", label: "Soccer", barIdx: 1, defaultTag: "SOCCER", periodPrefix: "H", liveUrl: liveRoot, upcomingUrl: upcomingBase + "soccer" },
+{ sportKey: "basketball", label: "Basketball", barIdx: 2, defaultTag: "BASKETBALL", periodPrefix: "Q", liveUrl: liveRoot, upcomingUrl: upcomingBase + "basketball" },
+{ sportKey: "tennis", label: "Tennis", barIdx: 3, defaultTag: "TENNIS", periodPrefix: "S", liveUrl: liveRoot, upcomingUrl: upcomingBase + "tennis" }
 );
-const browser = await chromium.launch({ headless: true, args: new Array("--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage") });
+const browser = await chromium.launch({
+headless: true,
+args: new Array("--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled")
+});
 try {
 const context = await browser.newContext({
-userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
 viewport: { width: 1366, height: 900 },
 locale: "en-US",
 timezoneId: "Asia/Ho_Chi_Minh"
 });
-const page = await context.newPage();
-await page.route("**/*", (route) => {
-const u = route.request().url().toLowerCase();
-if (
-u.indexOf("betonline") !== -1 || u.indexOf("bovada") !== -1 || u.indexOf("1win") !== -1 ||
-u.indexOf("doubleclick") !== -1 || u.indexOf("googlesyndication") !== -1 ||
-u.indexOf("/sportsbooks") !== -1 || u.indexOf("/bookmakers") !== -1 || u.indexOf("/bonuses") !== -1
-) {
-return route.abort();
-}
-return route.continue();
+await context.addInitScript(() => {
+Object.defineProperty(navigator, "webdriver", { get: () => undefined });
 });
-await configureFooterOddsAndGmt7(page, liveRoot);
+const page = await context.newPage();
+console.log("[Mo trang duy nhat] -> " + liveRoot);
+await page.goto(liveRoot, { waitUntil: "domcontentloaded", timeout: 45000 });
+await page.waitForTimeout(5000);
+await waitForCloudflarePass(page);
+await page.waitForSelector("img[alt]", { timeout: 12000 }).catch(() => {});
+await dismissCookieOnly(page);
+await configureFooterOddsAndGmt7(page);
 const allMatches = new Array();
 const seenDedupeKeys = new Set();
-await page.goto(liveRoot, { waitUntil: "domcontentloaded", timeout: 45000 });
-await page.waitForSelector("img[alt]", { timeout: 12000 }).catch(() => {});
-await page.waitForTimeout(2000);
-await purgeAdsAndPopups(page);
+await clickMainTab(page, "Live");
 for (let i = 0; i < sportsList.length; i++) {
 const sp = sportsList.at(i);
 try {
 console.log("[LIVE " + (i + 1) + "/3] Chon mon: " + sp.label);
-await selectSportInLivePage(page, sp);
+await selectSportBarIcon(page, sp);
 await applyLiveFilters(page, sp.label);
 const targetLiveCount = await getLiveTrackingTargetCount(page);
 console.log("    [Muc tieu Live - " + sp.label + "] -> Currently tracking " + targetLiveCount + " live matches");
@@ -488,15 +477,12 @@ if (!seenDedupeKeys.has(dKey)) { seenDedupeKeys.add(dKey); allMatches.push(it); 
 });
 } catch (errLive) { console.log("Canh bao LIVE " + sp.label + ": " + errLive.message); }
 }
+await clickMainTab(page, "Pre-match");
 for (let j = 0; j < sportsList.length; j++) {
 const spUp = sportsList.at(j);
 try {
-console.log("[PRE-MATCH " + (j + 1) + "/3] Mo thang URL: " + spUp.upcomingUrl);
-await page.goto(spUp.upcomingUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
-await page.waitForSelector("img[alt]", { timeout: 12000 }).catch(() => {});
-await page.waitForTimeout(2500);
-await purgeAdsAndPopups(page);
-await page.evaluate(() => window.scrollTo(0, 0));
+console.log("[PRE-MATCH " + (j + 1) + "/3] Chon mon: " + spUp.label);
+await selectSportBarIcon(page, spUp);
 await applyPrematchSortThenToday(page, spUp.label);
 await saveDebugShot(page, "0" + (j + 4) + "prematch" + spUp.sportKey + ".png");
 const upItems = await extractMatchesFromPage(page, spUp, false, dateTags);

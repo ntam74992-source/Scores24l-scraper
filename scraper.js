@@ -79,8 +79,6 @@ async function configureFooterOddsAndGmt7(page, firstUrl) {
       });
       await page.waitForTimeout(1200);
       console.log("  [Cai dat Chan trang] -> Da chuyen Odds sang EU");
-    } else {
-      console.log("  [Cai dat Chan trang] -> Odds: " + oddsStatus);
     }
 
     const tzStatus = await page.evaluate(() => {
@@ -95,22 +93,17 @@ async function configureFooterOddsAndGmt7(page, firstUrl) {
 
     if (tzStatus === "OPENED_TZ") {
       await page.waitForTimeout(700);
-      const pickedGmt7 = await page.evaluate(() => {
+      await page.evaluate(() => {
         const opts = Array.from(document.querySelectorAll("div, li, button, span"));
         const gmt7 = opts.find((el) => (el.innerText || "").indexOf("(GMT+07:00)") !== -1 && el.children.length === 0);
-        if (gmt7) { gmt7.click(); return "SELECTED_GMT7"; }
-        return "NOT_FOUND";
+        if (gmt7) gmt7.click();
       });
       await page.waitForTimeout(1500);
-      console.log("  [Cai dat Chan trang] -> Mui gio: " + pickedGmt7);
-    } else {
-      console.log("  [Cai dat Chan trang] -> Mui gio: " + tzStatus);
+      console.log("  [Cai dat Chan trang] -> Da chuyen Mui gio sang GMT+07:00");
     }
 
     await page.evaluate(() => window.scrollTo(0, 0));
-  } catch (e) {
-    console.log("  [Canh bao Cai dat chan trang]: " + e.message);
-  }
+  } catch (e) {}
 }
 
 async function openDirectUrl(page, targetUrl, sportKey) {
@@ -122,24 +115,38 @@ async function openDirectUrl(page, targetUrl, sportKey) {
   await page.waitForTimeout(300);
 }
 
+async function getFilterAllBox(page) {
+  return await page.evaluate(() => {
+    const root = document.querySelector("main") || document.body;
+    const candidates = Array.from(root.querySelectorAll("button, div[role='button'], span, div"));
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates.at(i);
+      const txt = (el.innerText || "").trim();
+      if (txt === "All") {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 15 && rect.width < 95 && rect.height > 15 && rect.height < 55 && rect.top > 180 && rect.top < 520) {
+          return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+        }
+      }
+    }
+    return null;
+  });
+}
+
 async function applyLiveFilters(page, targetUrl, sportKey, sportLabel) {
   try {
-    const statusRes = await page.evaluate(() => {
-      const root = document.querySelector("main") || document.body;
-      const btns = Array.from(root.querySelectorAll("button, div[role='button']"));
-      const allBtn = btns.find((b) => (b.innerText || "").trim() === "All" && b.parentElement && b.parentElement.innerText.indexOf("Markets") !== -1);
-      if (allBtn) { allBtn.click(); return "OPENED_ALL"; }
-      return "NOT_FOUND";
-    });
-    if (statusRes === "OPENED_ALL") {
-      await page.waitForTimeout(700);
-      await page.evaluate(() => {
+    const allBox = await getFilterAllBox(page);
+    if (allBox) {
+      await page.mouse.click(allBox.x + allBox.width / 2, allBox.y + allBox.height / 2);
+      await page.waitForTimeout(800);
+      const pickedActive = await page.evaluate(() => {
         const opts = Array.from(document.querySelectorAll("div, li, button, span"));
         const act = opts.find((el) => (el.innerText || "").trim() === "Active" && el.children.length === 0);
-        if (act) act.click();
+        if (act) { act.click(); return "SELECTED_ACTIVE"; }
+        return "NOT_FOUND";
       });
       await page.waitForTimeout(1500);
-      console.log("    [Trang thai Live - " + sportLabel + "] -> Active");
+      console.log("    [Trang thai Live - " + sportLabel + "] -> " + pickedActive);
     }
   } catch (e) {}
 
@@ -184,27 +191,26 @@ async function applyLiveFilters(page, targetUrl, sportKey, sportLabel) {
 
 async function applyUpcomingSort(page, targetUrl, sportKey, sportLabel) {
   try {
-    const opened = await page.evaluate(() => {
-      const root = document.querySelector("main") || document.body;
-      const btns = Array.from(root.querySelectorAll("button, div[role='button']"));
-      const allBtn = btns.find((b) => (b.innerText || "").trim() === "All" && b.parentElement && b.parentElement.innerText.indexOf("Markets") !== -1);
-      if (!allBtn) return "NOT_FOUND";
-      const prev = allBtn.previousElementSibling;
-      if (prev) { prev.click(); return "CLICKED_SORT_ICON"; }
-      return "NO_PREV";
-    });
+    const allBox = await getFilterAllBox(page);
+    if (allBox) {
+      const sortX = Math.max(10, allBox.x - 24);
+      const sortY = allBox.y + allBox.height / 2;
+      await page.mouse.click(sortX, sortY);
+      await page.waitForTimeout(900);
 
-    if (opened === "CLICKED_SORT_ICON") {
-      await page.waitForTimeout(800);
       const picked = await page.evaluate(() => {
-        const root = document.querySelector("main") || document.body;
-        const items = Array.from(root.querySelectorAll("div, li, button, span"));
-        const upOpt = items.find((el) => (el.innerText || "").trim().toLowerCase() === "upcoming" && el.children.length === 0);
+        const opts = Array.from(document.querySelectorAll("div, li, button, span"));
+        const upOpt = opts.find((el) => {
+          const t = (el.innerText || "").trim().toLowerCase();
+          return t === "upcoming" && el.children.length === 0;
+        });
         if (upOpt) { upOpt.click(); return "SELECTED_UPCOMING"; }
         return "NOT_FOUND";
       });
-      await page.waitForTimeout(1800);
-      console.log("    [Sap xep Pre-match - " + sportLabel + "] -> " + picked);
+      await page.waitForTimeout(2000);
+      console.log("    [Sap xep Pre-match - " + sportLabel + "] -> " + picked + " (x=" + Math.round(sortX) + ", y=" + Math.round(sortY) + ")");
+    } else {
+      console.log("    [Canh bao Sap xep - " + sportLabel + "] -> Khong tim thay nut All");
     }
   } catch (e) {}
 

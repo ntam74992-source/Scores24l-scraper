@@ -44,7 +44,7 @@ function getVietnamTodayAndTomorrowTags() {
 async function dismissCookieOnly(page) {
   try {
     await page.keyboard.press("Escape").catch(() => {});
-    const okBtn = page.locator('button:has-text("OK")').first();
+    const okBtn = page.locator('footer button:has-text("OK"), [class*="cookie"] button:has-text("OK")').first();
     if ((await okBtn.count()) > 0) await okBtn.click({ timeout: 600 }).catch(() => {});
   } catch (e) {}
 }
@@ -63,7 +63,17 @@ async function waitForCloudflarePass(page) {
   return false;
 }
 
-async function configureFooterOddsAndGmt7(page) {
+async function ensureOnTrendsPage(page, fallbackUrl) {
+  const cur = (page.url() || "").toLowerCase();
+  if (cur.indexOf("/trends") === -1) {
+    console.log("    [Tu phuc hoi URL] -> Dang o " + cur + ", quay ve " + fallbackUrl);
+    await page.goto(fallbackUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
+    await page.waitForTimeout(2500);
+    await waitForCloudflarePass(page);
+  }
+}
+
+async function configureFooterOddsAndGmt7(page, fallbackUrl) {
   try {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(1000);
@@ -72,14 +82,12 @@ async function configureFooterOddsAndGmt7(page) {
     if ((await usLoc.count()) > 0) {
       await usLoc.click({ timeout: 2500 }).catch(() => {});
       await page.waitForTimeout(800);
-      const euOpt = page.locator(':text("EU (")').first();
+      const euOpt = page.locator('footer :text("EU (")').first();
       if ((await euOpt.count()) > 0) {
         await euOpt.click({ timeout: 2500 }).catch(() => {});
         await page.waitForTimeout(1500);
         console.log("  [Cai dat Chan trang] -> Da chuyen Odds sang EU");
       }
-    } else {
-      console.log("  [Cai dat Chan trang] -> Odds da o EU hoac khong thay US");
     }
 
     const tzLoc = page.locator('footer :text("(GMT")').first();
@@ -88,7 +96,7 @@ async function configureFooterOddsAndGmt7(page) {
       if (tzTxt.indexOf("GMT+07:00") === -1) {
         await tzLoc.click({ timeout: 2500 }).catch(() => {});
         await page.waitForTimeout(800);
-        const gmt7Opt = page.locator(':text("GMT+07:00")').first();
+        const gmt7Opt = page.locator('footer :text("GMT+07:00")').first();
         if ((await gmt7Opt.count()) > 0) {
           await gmt7Opt.click({ timeout: 2500 }).catch(() => {});
           await page.waitForTimeout(1500);
@@ -97,13 +105,15 @@ async function configureFooterOddsAndGmt7(page) {
       }
     }
 
+    await ensureOnTrendsPage(page, fallbackUrl);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(400);
   } catch (e) {}
 }
 
-async function clickMainTab(page, tabLabel) {
+async function clickMainTab(page, tabLabel, fallbackUrl) {
   try {
+    await ensureOnTrendsPage(page, fallbackUrl);
     await page.evaluate(() => window.scrollTo(0, 0));
     const tabLoc = page.locator('main :text-is("' + tabLabel + '")').first();
     if ((await tabLoc.count()) > 0) {
@@ -114,9 +124,19 @@ async function clickMainTab(page, tabLabel) {
   } catch (e) {}
 }
 
-async function selectSportBarIcon(page, sportConfig) {
+async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
+  await ensureOnTrendsPage(page, fallbackUrl);
   await page.evaluate(() => window.scrollTo(0, 0));
-  const clicked = await page.evaluate(({ barIdx, spLabel }) => {
+
+  const hrefLoc = page.locator('main a[href$="/' + sportConfig.sportKey + '"], main a[href$="/' + sportConfig.sportKey + '/"]').first();
+  if ((await hrefLoc.count()) > 0) {
+    await hrefLoc.click({ timeout: 2500 }).catch(() => {});
+    await page.waitForTimeout(2200);
+    console.log("    [Chon Mon (Href)] -> " + sportConfig.label);
+    return;
+  }
+
+  const clickedBar = await page.evaluate(({ barIdx, spLabel }) => {
     const root = document.querySelector("main") || document.body;
     const allNodes = Array.from(root.querySelectorAll("button, a, div[role='button'], div, span"));
     const allSportNode = allNodes.find((el) => {
@@ -129,25 +149,23 @@ async function selectSportBarIcon(page, sportConfig) {
       if (idx !== -1 && siblings.at(idx + barIdx)) {
         const target = siblings.at(idx + barIdx);
         target.click();
-        const inner = target.querySelector("a, button, div[role='button']");
-        if (inner && inner.click) inner.click();
-        return "CLICKED_" + spLabel;
+        return "CLICKED_BAR_" + spLabel;
       }
     }
     return "NOT_FOUND";
   }, { barIdx: sportConfig.barIdx, spLabel: sportConfig.label });
 
-  console.log("    [Chon Mon] -> " + clicked);
+  console.log("    [Chon Mon (Bar)] -> " + clickedBar);
   await page.waitForTimeout(2200);
 }
 
 async function applyLiveFilters(page, sportLabel) {
   try {
-    const allStatusBtn = page.locator('main :text-is("All")').last();
-    if ((await allStatusBtn.count()) > 0) {
-      await allStatusBtn.click({ timeout: 2000 }).catch(() => {});
+    const statusAllLoc = page.locator('main :text-is("All")').first();
+    if ((await statusAllLoc.count()) > 0) {
+      await statusAllLoc.click({ timeout: 2000 }).catch(() => {});
       await page.waitForTimeout(700);
-      const actOpt = page.locator(':text-is("Active")').first();
+      const actOpt = page.locator('main :text-is("Active")').first();
       if ((await actOpt.count()) > 0) {
         await actOpt.click({ timeout: 2000 }).catch(() => {});
         await page.waitForTimeout(1500);
@@ -233,28 +251,24 @@ async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
 
     const moreBtn = page.locator('main :text-is("Show more")').first();
     if ((await moreBtn.count()) > 0) {
-      await moreBtn.click({ timeout: 2000 }).catch(() => {});
-      await page.waitForTimeout(1600);
-    } else {
-      await page.waitForTimeout(900);
-    }
-  }
-
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(300);
+await moreBtn.click({ timeout: 2000 }).catch(() => {});
+await page.waitForTimeout(1600);
+} else {
+await page.waitForTimeout(900);
 }
-
+}
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.waitForTimeout(300);
+}
 async function applyPrematchSortThenToday(page, sportLabel) {
-  await page.evaluate(() => window.scrollTo(0, 0));
-
-  // BUOC 1: BAM ICON SAP XEP (3 GACH BEN TRAI NUT ALL) -> CHON UPCOMING TRUOC
-  try {
-    const marked = await page.evaluate(() => {
-      const root = document.querySelector("main") || document.body;
-      const allNodes = Array.from(root.querySelectorAll("*"));
-      const dateLeaf = allNodes.find((el) => (el.innerText || "").trim() === "Date" && el.children.length === 0);
-      if (!dateLeaf) return "NO_DATE_LEAF";
-
+await page.evaluate(() => window.scrollTo(0, 0));
+// BUOC 1: BAM ICON SAP XEP (3 GACH BEN TRAI NUT ALL) -> CHON UPCOMING TRUOC
+try {
+const marked = await page.evaluate(() => {
+const root = document.querySelector("main") || document.body;
+const allNodes = Array.from(root.querySelectorAll("*"));
+const dateLeaf = allNodes.find((el) => (el.innerText || "").trim() === "Date" && el.children.length === 0);
+if (!dateLeaf) return "NO_DATE_LEAF";
 let row = dateLeaf.parentElement;
 for (let up = 0; up < 6; up++) {
 if (!row) break;
@@ -274,7 +288,7 @@ if (marked === "MARKED_FIRST_BLOCK") {
 const sortBtn = page.locator('[data-codenew-sort="1"]').first();
 await sortBtn.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(800);
-const upOpt = page.locator(':text-is("upcoming"), :text-is("Upcoming")').first();
+const upOpt = page.locator('main :text-is("upcoming"), main :text-is("Upcoming")').first();
 if ((await upOpt.count()) > 0) {
 await upOpt.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(1800);
@@ -285,16 +299,14 @@ console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> Da bam sort nhung khon
 } else {
 console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> " + marked);
 }
-} catch (e) {
-console.log("    [Loi Buoc 1 Sap xep - " + sportLabel + "]: " + e.message);
-}
+} catch (e) {}
 // BUOC 2: BAM DATE -> CHON TODAY SAU
 try {
 const dateBtn = page.locator('main :text-is("Date")').first();
 if ((await dateBtn.count()) > 0) {
 await dateBtn.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(800);
-const todayOpt = page.locator(':text-is("Today")').first();
+const todayOpt = page.locator('main :text-is("Today")').first();
 if ((await todayOpt.count()) > 0) {
 await todayOpt.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(1800);
@@ -305,9 +317,7 @@ console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Da mo Date nhung khon
 } else {
 console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Khong tim thay nut Date");
 }
-} catch (e) {
-console.log("    [Loi Buoc 2 Loc Ngay - " + sportLabel + "]: " + e.message);
-}
+} catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
 }
 async function extractMatchesFromPage(page, sportConfig, isLiveMode, dateTags) {
@@ -479,15 +489,15 @@ await page.waitForTimeout(5000);
 await waitForCloudflarePass(page);
 await page.waitForSelector("img[alt]", { timeout: 12000 }).catch(() => {});
 await dismissCookieOnly(page);
-await configureFooterOddsAndGmt7(page);
+await configureFooterOddsAndGmt7(page, liveRoot);
 const allMatches = new Array();
 const seenDedupeKeys = new Set();
-await clickMainTab(page, "Live");
+await clickMainTab(page, "Live", liveRoot);
 for (let i = 0; i < sportsList.length; i++) {
 const sp = sportsList.at(i);
 try {
 console.log("[LIVE " + (i + 1) + "/3] Chon mon: " + sp.label);
-await selectSportBarIcon(page, sp);
+await selectSportByHrefOrBar(page, sp, liveRoot);
 await applyLiveFilters(page, sp.label);
 const targetLiveCount = await getLiveTrackingTargetCount(page);
 console.log("    [Muc tieu Live - " + sp.label + "] -> Currently tracking " + targetLiveCount + " live matches");
@@ -500,12 +510,12 @@ if (!seenDedupeKeys.has(dKey)) { seenDedupeKeys.add(dKey); allMatches.push(it); 
 });
 } catch (errLive) { console.log("Canh bao LIVE " + sp.label + ": " + errLive.message); }
 }
-await clickMainTab(page, "Pre-match");
+await clickMainTab(page, "Pre-match", upcomingBase + "soccer");
 for (let j = 0; j < sportsList.length; j++) {
 const spUp = sportsList.at(j);
 try {
 console.log("[PRE-MATCH " + (j + 1) + "/3] Chon mon: " + spUp.label);
-await selectSportBarIcon(page, spUp);
+await selectSportByHrefOrBar(page, spUp, spUp.upcomingUrl);
 await applyPrematchSortThenToday(page, spUp.label);
 await saveDebugShot(page, "0" + (j + 4) + "prematch" + spUp.sportKey + ".png");
 const upItems = await extractMatchesFromPage(page, spUp, false, dateTags);

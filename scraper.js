@@ -68,27 +68,29 @@ async function configureFooterOddsAndGmt7(page) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(1000);
 
-    const usBtn = page.locator('footer button:has-text("US ("), footer div[role="button"]:has-text("US (")').first();
-    if ((await usBtn.count()) > 0) {
-      await usBtn.click({ timeout: 2000 }).catch(() => {});
-      await page.waitForTimeout(700);
-      const euOpt = page.locator('text=/^EU \\(/').first();
+    const usLoc = page.locator('footer :text("US (")').first();
+    if ((await usLoc.count()) > 0) {
+      await usLoc.click({ timeout: 2500 }).catch(() => {});
+      await page.waitForTimeout(800);
+      const euOpt = page.locator(':text("EU (")').first();
       if ((await euOpt.count()) > 0) {
-        await euOpt.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(1200);
+        await euOpt.click({ timeout: 2500 }).catch(() => {});
+        await page.waitForTimeout(1500);
         console.log("  [Cai dat Chan trang] -> Da chuyen Odds sang EU");
       }
+    } else {
+      console.log("  [Cai dat Chan trang] -> Odds da o EU hoac khong thay US");
     }
 
-    const tzBtn = page.locator('footer button:has-text("(GMT"), footer div[role="button"]:has-text("(GMT")').first();
-    if ((await tzBtn.count()) > 0) {
-      const tzTxt = (await tzBtn.innerText().catch(() => "")) || "";
+    const tzLoc = page.locator('footer :text("(GMT")').first();
+    if ((await tzLoc.count()) > 0) {
+      const tzTxt = (await tzLoc.innerText().catch(() => "")) || "";
       if (tzTxt.indexOf("GMT+07:00") === -1) {
-        await tzBtn.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(700);
-        const gmt7Opt = page.locator('text=/GMT\\+07:00/').first();
+        await tzLoc.click({ timeout: 2500 }).catch(() => {});
+        await page.waitForTimeout(800);
+        const gmt7Opt = page.locator(':text("GMT+07:00")').first();
         if ((await gmt7Opt.count()) > 0) {
-          await gmt7Opt.click({ timeout: 2000 }).catch(() => {});
+          await gmt7Opt.click({ timeout: 2500 }).catch(() => {});
           await page.waitForTimeout(1500);
           console.log("  [Cai dat Chan trang] -> Da chuyen Mui gio sang GMT+07:00");
         }
@@ -103,7 +105,7 @@ async function configureFooterOddsAndGmt7(page) {
 async function clickMainTab(page, tabLabel) {
   try {
     await page.evaluate(() => window.scrollTo(0, 0));
-    const tabLoc = page.locator('main button:has-text("' + tabLabel + '"), main div[role="button"]:has-text("' + tabLabel + '"), main a:has-text("' + tabLabel + '")').first();
+    const tabLoc = page.locator('main :text-is("' + tabLabel + '")').first();
     if ((await tabLoc.count()) > 0) {
       await tabLoc.click({ timeout: 2500 }).catch(() => {});
       await page.waitForTimeout(2000);
@@ -141,11 +143,11 @@ async function selectSportBarIcon(page, sportConfig) {
 
 async function applyLiveFilters(page, sportLabel) {
   try {
-    const allStatusBtn = page.locator('main button:has-text("All"), main div[role="button"]:has-text("All")').last();
+    const allStatusBtn = page.locator('main :text-is("All")').last();
     if ((await allStatusBtn.count()) > 0) {
       await allStatusBtn.click({ timeout: 2000 }).catch(() => {});
       await page.waitForTimeout(700);
-      const actOpt = page.locator('text=/^Active$/i').first();
+      const actOpt = page.locator(':text-is("Active")').first();
       if ((await actOpt.count()) > 0) {
         await actOpt.click({ timeout: 2000 }).catch(() => {});
         await page.waitForTimeout(1500);
@@ -229,7 +231,7 @@ async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(800);
 
-    const moreBtn = page.locator('main button:has-text("Show more"), main a:has-text("Show more")').first();
+    const moreBtn = page.locator('main :text-is("Show more")').first();
     if ((await moreBtn.count()) > 0) {
       await moreBtn.click({ timeout: 2000 }).catch(() => {});
       await page.waitForTimeout(1600);
@@ -245,46 +247,67 @@ async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
 async function applyPrematchSortThenToday(page, sportLabel) {
   await page.evaluate(() => window.scrollTo(0, 0));
 
+  // BUOC 1: BAM ICON SAP XEP (3 GACH BEN TRAI NUT ALL) -> CHON UPCOMING TRUOC
   try {
-    await page.evaluate(() => {
+    const marked = await page.evaluate(() => {
       const root = document.querySelector("main") || document.body;
-const marketsNode = Array.from(root.querySelectorAll("*")).find((el) => (el.innerText || "").trim() === "Markets" && el.children.length === 0);
-if (!marketsNode) return;
-let bar = marketsNode.parentElement;
-for (let up = 0; up < 5; up++) {
-if (!bar) break;
-if ((bar.innerText || "").indexOf("Tournaments") !== -1 && bar.firstElementChild) {
-bar.firstElementChild.setAttribute("data-codenew-sort", "1");
-break;
+      const allNodes = Array.from(root.querySelectorAll("*"));
+      const dateLeaf = allNodes.find((el) => (el.innerText || "").trim() === "Date" && el.children.length === 0);
+      if (!dateLeaf) return "NO_DATE_LEAF";
+
+let row = dateLeaf.parentElement;
+for (let up = 0; up < 6; up++) {
+if (!row) break;
+const txt = row.innerText || "";
+if (txt.indexOf("Markets") !== -1 && txt.indexOf("Date") !== -1 && txt.indexOf("Tournaments") !== -1) {
+const firstBlock = row.firstElementChild;
+if (firstBlock) {
+firstBlock.setAttribute("data-codenew-sort", "1");
+return "MARKED_FIRST_BLOCK";
 }
-bar = bar.parentElement;
 }
+row = row.parentElement;
+}
+return "NO_TOOLBAR_ROW";
 });
-const sortLocator = page.locator('[data-codenew-sort="1"]').first();
-if ((await sortLocator.count()) > 0) {
-await sortLocator.click({ timeout: 2500 });
+if (marked === "MARKED_FIRST_BLOCK") {
+const sortBtn = page.locator('[data-codenew-sort="1"]').first();
+await sortBtn.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(800);
-const upOpt = page.locator('text=/^upcoming$/i').first();
+const upOpt = page.locator(':text-is("upcoming"), :text-is("Upcoming")').first();
 if ((await upOpt.count()) > 0) {
-await upOpt.click({ timeout: 2500 });
+await upOpt.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(1800);
 console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> DA CHON UPCOMING");
+} else {
+console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> Da bam sort nhung khong thay chu upcoming");
 }
+} else {
+console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> " + marked);
 }
-} catch (e) {}
+} catch (e) {
+console.log("    [Loi Buoc 1 Sap xep - " + sportLabel + "]: " + e.message);
+}
+// BUOC 2: BAM DATE -> CHON TODAY SAU
 try {
-const dateBtn = page.locator('main button:has-text("Date"), main div[role="button"]:has-text("Date")').first();
+const dateBtn = page.locator('main :text-is("Date")').first();
 if ((await dateBtn.count()) > 0) {
-await dateBtn.click({ timeout: 2500 });
+await dateBtn.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(800);
-const todayOpt = page.locator('text=/^Today$/i').first();
+const todayOpt = page.locator(':text-is("Today")').first();
 if ((await todayOpt.count()) > 0) {
-await todayOpt.click({ timeout: 2500 });
+await todayOpt.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(1800);
 console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> DA CHON TODAY");
+} else {
+console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Da mo Date nhung khong thay Today");
 }
+} else {
+console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Khong tim thay nut Date");
 }
-} catch (e) {}
+} catch (e) {
+console.log("    [Loi Buoc 2 Loc Ngay - " + sportLabel + "]: " + e.message);
+}
 await page.evaluate(() => window.scrollTo(0, 0));
 }
 async function extractMatchesFromPage(page, sportConfig, isLiveMode, dateTags) {

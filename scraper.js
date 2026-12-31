@@ -265,9 +265,6 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
       break;
     }
   }
-
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await page.waitForTimeout(800);
 const BS = String.fromCharCode(92);
 const results = new Array();
 const betKeywordsLower = new Array(
@@ -601,4 +598,7 @@ runAllSportsScraper().catch((err) => {
 console.error("Loi nghiem trong:", err);
 process.exit(1);
 });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(800);
+
   const items = await page.evaluate(({ cfg, isLive, dTags }) => {

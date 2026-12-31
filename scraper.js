@@ -41,15 +41,22 @@ function getVietnamTodayAndTomorrowTags() {
   };
 }
 
-async function closeAdsSafely(page) {
+async function purgeAdsAndPopups(page) {
   try {
     await page.keyboard.press("Escape").catch(() => {});
-    const okBtn = page.locator('button:has-text("OK")').first();
-    if ((await okBtn.count()) > 0) await okBtn.click({ timeout: 500 }).catch(() => {});
     await page.evaluate(() => {
-      document.querySelectorAll('iframe, [class*="banner"], [class*="promo"], [id*="banner"]').forEach((el) => {
-        if (el.offsetHeight > 30 && !el.closest("main")) el.style.display = "none";
+      document.querySelectorAll("iframe, ins, [class*='banner'], [class*='promo'], [id*='banner'], [class*='popup'], [class*='modal']").forEach((el) => {
+        if (!el.closest("main")) el.remove();
       });
+      document.querySelectorAll("div, section, aside").forEach((el) => {
+        if (el.closest("main")) return;
+        const st = window.getComputedStyle(el);
+        if ((st.position === "fixed" || st.position === "sticky") && el.offsetHeight > 30) {
+          el.remove();
+        }
+      });
+      const okBtn = Array.from(document.querySelectorAll("button")).find((b) => (b.innerText || "").trim() === "OK");
+      if (okBtn) okBtn.click();
     });
   } catch (e) {}
 }
@@ -58,7 +65,7 @@ async function configureFooterOddsAndGmt7(page, firstUrl) {
   try {
     await page.goto(firstUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForTimeout(2500);
-    await closeAdsSafely(page);
+    await purgeAdsAndPopups(page);
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(1000);
 
@@ -109,23 +116,31 @@ async function configureFooterOddsAndGmt7(page, firstUrl) {
 }
 
 async function selectSportInLivePage(page, sportConfig) {
+  await purgeAdsAndPopups(page);
   const clicked = await page.evaluate(({ barIdx, spLabel }) => {
     const root = document.querySelector("main") || document.body;
-    const allTabs = Array.from(root.querySelectorAll("button, a, div[role='button']"));
-    const allSportBtn = allTabs.find((el) => (el.innerText || "").trim() === "All" && el.parentElement && el.parentElement.children.length >= 6);
-    if (allSportBtn && allSportBtn.parentElement) {
-      const items = Array.from(allSportBtn.parentElement.children);
-      const idx = items.indexOf(allSportBtn);
-      if (idx !== -1 && items.at(idx + barIdx)) {
-        items.at(idx + barIdx).click();
-        return "CLICKED_ICON_" + spLabel;
+    const allNodes = Array.from(root.querySelectorAll("button, a, div[role='button'], div, span"));
+    const allSportNode = allNodes.find((el) => {
+      const t = (el.innerText || "").trim();
+      return t === "All" && el.parentElement && el.parentElement.children.length >= 6 && el.parentElement.innerText.indexOf("Markets") === -1;
+    });
+    if (allSportNode && allSportNode.parentElement) {
+      const siblings = Array.from(allSportNode.parentElement.children);
+      const idx = siblings.indexOf(allSportNode);
+      if (idx !== -1 && siblings.at(idx + barIdx)) {
+        const target = siblings.at(idx + barIdx);
+        target.click();
+        const inner = target.querySelector("a, button, div[role='button']");
+        if (inner && inner.click) inner.click();
+        return "CLICKED_BAR_" + spLabel;
       }
     }
     return "NOT_FOUND";
   }, { barIdx: sportConfig.liveBarIdx, spLabel: sportConfig.label });
 
   console.log("    [Chon mon Live] -> " + clicked);
-  await page.waitForTimeout(2000);
+  await page.waitForTimeout(2200);
+  await purgeAdsAndPopups(page);
 }
 
 async function applyLiveFilters(page, sportLabel) {
@@ -139,12 +154,14 @@ async function applyLiveFilters(page, sportLabel) {
     });
     if (openedAll === "OPENED_ALL") {
       await page.waitForTimeout(700);
-      const actLoc = page.locator('text="Active"').first();
-      if ((await actLoc.count()) > 0) {
-        await actLoc.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(1500);
-        console.log("    [Trang thai Live - " + sportLabel + "] -> Active");
-      }
+      await page.evaluate(() => {
+        const root = document.querySelector("main") || document.body;
+        const opts = Array.from(root.querySelectorAll("div, li, button, span"));
+        const act = opts.find((el) => (el.innerText || "").trim() === "Active" && el.children.length === 0);
+        if (act) act.click();
+      });
+      await page.waitForTimeout(1500);
+      console.log("    [Trang thai Live - " + sportLabel + "] -> Active");
     }
   } catch (e) {}
 
@@ -181,7 +198,7 @@ async function applyLiveFilters(page, sportLabel) {
     if (toggled === "TURNED_ON") await page.waitForTimeout(1800);
   } catch (e) {}
 
-  await closeAdsSafely(page);
+  await purgeAdsAndPopups(page);
   await page.evaluate(() => window.scrollTo(0, 0));
 }
 
@@ -222,75 +239,96 @@ async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
     prevCardCount = currentCardCount;
 
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(900);
-
-    const clickedMore = await page.evaluate(() => {
-      const root = document.querySelector("main") || document.body;
-      const btns = Array.from(root.querySelectorAll("button, a, div[role='button']"));
-      const moreBtn = btns.find((b) => {
-        const t = (b.innerText || "").trim().toLowerCase();
-        return t === "show more" || t === "load more" || t === "next";
-      });
-      if (moreBtn) { moreBtn.click(); return "CLICKED_MORE"; }
-      return "NONE";
-    });
-
-    if (clickedMore === "NONE") {
-      await page.waitForTimeout(1000);
-    } else {
-      await page.waitForTimeout(1800);
-    }
-  }
-
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(400);
-}
-
-async function applyUpcomingSortEachSport(page, sportLabel) {
-  try {
-const sortBtnBox = await page.evaluate(() => {
+await page.waitForTimeout(800);
+await purgeAdsAndPopups(page);
+const clickedMore = await page.evaluate(() => {
 const root = document.querySelector("main") || document.body;
-const allNodes = Array.from(root.querySelectorAll("button, div[role='button'], div, span"));
-const marketsNode = allNodes.find((el) => (el.innerText || "").trim() === "Markets" && el.children.length <= 2);
-if (!marketsNode) return null;
+const btns = Array.from(root.querySelectorAll("button, a, div[role='button']"));
+const moreBtn = btns.find((b) => {
+const t = (b.innerText || "").trim().toLowerCase();
+return t === "show more" || t === "load more" || t === "next";
+});
+if (moreBtn) { moreBtn.click(); return "CLICKED_MORE"; }
+return "NONE";
+});
+if (clickedMore === "NONE") await page.waitForTimeout(900);
+else await page.waitForTimeout(1600);
+}
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.waitForTimeout(300);
+}
+async function applyPrematchFiltersDomOnly(page, sportLabel) {
+await purgeAdsAndPopups(page);
+try {
+const dateStep = await page.evaluate(() => {
+const root = document.querySelector("main") || document.body;
+const nodes = Array.from(root.querySelectorAll("button, div[role='button'], div, span"));
+const dateBtn = nodes.find((el) => {
+const t = (el.innerText || "").trim();
+return t === "Date" && el.parentElement && el.parentElement.innerText.indexOf("Markets") !== -1 && el.children.length <= 2;
+});
+if (!dateBtn) return "NO_DATE_BTN";
+dateBtn.click();
+return "OPENED_DATE";
+});
+if (dateStep === "OPENED_DATE") {
+await page.waitForTimeout(700);
+const pickedToday = await page.evaluate(() => {
+const root = document.querySelector("main") || document.body;
+const opts = Array.from(root.querySelectorAll("div, li, button, span, label"));
+const todayOpt = opts.find((el) => (el.innerText || "").trim() === "Today" && el.children.length === 0);
+if (todayOpt) {
+todayOpt.click();
+if (todayOpt.parentElement && todayOpt.parentElement.click) todayOpt.parentElement.click();
+return "SELECTED_TODAY";
+}
+return "NO_TODAY_OPT";
+});
+await page.waitForTimeout(1600);
+console.log("    [Loc Ngay Pre-match - " + sportLabel + "] -> " + dateStep + " / " + pickedToday);
+}
+} catch (e) {}
+try {
+const sortStep = await page.evaluate(() => {
+const root = document.querySelector("main") || document.body;
+const nodes = Array.from(root.querySelectorAll("button, div[role='button'], div, span"));
+const marketsNode = nodes.find((el) => (el.innerText || "").trim() === "Markets" && el.children.length <= 2);
+if (!marketsNode) return "NO_MARKETS";
 let bar = marketsNode.parentElement;
 for (let up = 0; up < 5; up++) {
 if (!bar) break;
 const txt = bar.innerText || "";
-if (txt.indexOf("All") !== -1 && txt.indexOf("Markets") !== -1) {
+if (txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1) {
 const first = bar.firstElementChild;
 if (first) {
-const r = first.getBoundingClientRect();
-if (r.width > 10 && r.height > 10) {
-return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width };
-}
+first.click();
+const inner = first.querySelector("button, div[role='button'], svg");
+if (inner && inner.click) inner.click();
+return "OPENED_SORT";
 }
 }
 bar = bar.parentElement;
 }
-return null;
+return "NO_BAR";
 });
-if (!sortBtnBox) {
-console.log("    [Sap xep Pre-match - " + sportLabel + "] -> Khong tim thay thanh cong cu");
-return;
+if (sortStep === "OPENED_SORT") {
+await page.waitForTimeout(700);
+const pickedUpcoming = await page.evaluate(() => {
+const root = document.querySelector("main") || document.body;
+const opts = Array.from(root.querySelectorAll("div, li, button, span, label"));
+const upOpt = opts.find((el) => (el.innerText || "").trim().toLowerCase() === "upcoming" && el.children.length === 0);
+if (upOpt) {
+upOpt.click();
+if (upOpt.parentElement && upOpt.parentElement.click) upOpt.parentElement.click();
+return "SELECTED_UPCOMING";
 }
-await page.mouse.click(sortBtnBox.x, sortBtnBox.y);
-await page.waitForTimeout(900);
-const picked = await page.evaluate(() => {
-const opts = Array.from(document.querySelectorAll("div, li, button, span"));
-const upOpt = opts.find((el) => {
-const t = (el.innerText || "").trim().toLowerCase();
-return t === "upcoming" && el.children.length === 0;
+return "NO_UPCOMING_OPT";
 });
-if (upOpt) { upOpt.click(); return "DA_CHON_UPCOMING"; }
-return "KHONG_THAY_MENU_UPCOMING";
-});
-await page.waitForTimeout(2000);
-console.log("    [Sap xep Pre-match - " + sportLabel + "] -> " + picked + " (x=" + Math.round(sortBtnBox.x) + ", y=" + Math.round(sortBtnBox.y) + ")");
-} catch (e) {
-console.log("    [Canh bao Sap xep - " + sportLabel + "]: " + e.message);
+await page.waitForTimeout(1800);
+console.log("    [Sap xep Pre-match - " + sportLabel + "] -> " + sortStep + " / " + pickedUpcoming);
 }
-await closeAdsSafely(page);
+} catch (e) {}
+await purgeAdsAndPopups(page);
 await page.evaluate(() => window.scrollTo(0, 0));
 }
 async function extractMatchesFromPage(page, sportConfig, isLiveMode, dateTags) {
@@ -299,7 +337,7 @@ const items = await page.evaluate(({ cfg, isLive, dTags }) => {
 const BS = String.fromCharCode(92);
 const results = new Array();
 const betKeywordsLower = new Array("to win", "won", "lost", "total", "corners", "both teams", "handicap", "over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half", "points", "games", "sets", "goals", "draw");
-const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "active", "pre-match", "match result", "trends", "upcoming");
+const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "active", "pre-match", "match result", "trends", "upcoming", "today", "tomorrow");
 const finishedStatuses = new Array("ended", "finished", "ft", "aet", "after penalties", "postponed", "canceled", "cancelled", "interrupted");
 const reMinuteSuffix = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|OT|ET|[0-9]{2}:[0-9]{2})$");
 const rePeriodPrefix = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set [0-9]|Game [0-9]|S[0-9]|P1|P2|P3)$", "i");
@@ -452,7 +490,11 @@ timezoneId: "Asia/Ho_Chi_Minh"
 const page = await context.newPage();
 await page.route("**/*", (route) => {
 const u = route.request().url().toLowerCase();
-if (u.indexOf("betonline") !== -1 || u.indexOf("bovada") !== -1 || u.indexOf("1win") !== -1 || u.indexOf("doubleclick") !== -1 || u.indexOf("googlesyndication") !== -1) {
+if (
+u.indexOf("betonline") !== -1 || u.indexOf("bovada") !== -1 || u.indexOf("1win") !== -1 ||
+u.indexOf("doubleclick") !== -1 || u.indexOf("googlesyndication") !== -1 ||
+u.indexOf("/sportsbooks") !== -1 || u.indexOf("/bookmakers") !== -1 || u.indexOf("/bonuses") !== -1
+) {
 return route.abort();
 }
 return route.continue();
@@ -463,7 +505,7 @@ const seenDedupeKeys = new Set();
 await page.goto(liveRoot, { waitUntil: "domcontentloaded", timeout: 45000 });
 await page.waitForSelector("img[alt]", { timeout: 12000 }).catch(() => {});
 await page.waitForTimeout(2000);
-await closeAdsSafely(page);
+await purgeAdsAndPopups(page);
 for (let i = 0; i < sportsList.length; i++) {
 const sp = sportsList.at(i);
 try {
@@ -488,9 +530,9 @@ console.log("[PRE-MATCH " + (j + 1) + "/3] Mo thang URL: " + spUp.upcomingUrl);
 await page.goto(spUp.upcomingUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
 await page.waitForSelector("img[alt]", { timeout: 12000 }).catch(() => {});
 await page.waitForTimeout(2500);
-await closeAdsSafely(page);
+await purgeAdsAndPopups(page);
 await page.evaluate(() => window.scrollTo(0, 0));
-await applyUpcomingSortEachSport(page, spUp.label);
+await applyPrematchFiltersDomOnly(page, spUp.label);
 await saveDebugShot(page, "0" + (j + 4) + "prematch" + spUp.sportKey + ".png");
 const upItems = await extractMatchesFromPage(page, spUp, false, dateTags);
 upItems.forEach((it) => {

@@ -4,8 +4,10 @@ const WEBAPP_URL = process.env.GAS_WEBAPP_URL;
 const SECRET_TOKEN = process.env.GAS_SECRET;
 
 function convertAmericanToDecimal(rawOdds) {
+  const BS = String.fromCharCode(92);
+  const reDec = new RegExp("^[0-9]+" + BS + ".[0-9]{2}$");
   const txt = String(rawOdds || "").trim();
-  if (new RegExp("^[0-9]+\\.[0-9]{2}$").test(txt)) return txt;
+  if (reDec.test(txt)) return txt;
 
   const num = parseInt(txt, 10);
   if (isNaN(num) || num === 0) return "";
@@ -252,6 +254,7 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
   await page.waitForTimeout(800);
 
   const items = await page.evaluate(({ cfg, isLive, dTags }) => {
+    const BS = String.fromCharCode(92);
     const results = new Array();
     const betKeywordsLower = new Array(
       "to win", "won", "lost", "total", "corners", "both teams", "handicap",
@@ -262,9 +265,8 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
     const ignoreExactTexts = new Array(
       "halftime", "half time", "ended", "interrupted", "postponed",
       "live", "not started", "show more", "overtime", "penalties", "on pen.",
-      "safe bets only", "active", "pre-match", "match result", "trends", "upcoming"
-    );
-
+"safe bets only", "active", "pre-match", "match result", "trends", "upcoming"
+);
 const finishedStatuses = new Array(
 "ended", "finished", "ft", "aet", "after penalties",
 "postponed", "canceled", "cancelled", "interrupted"
@@ -272,13 +274,13 @@ const finishedStatuses = new Array(
 const reMinuteSuffix = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|OT|ET|[0-9]{2}:[0-9]{2})$");
 const rePeriodPrefix = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set [0-9]|Game [0-9]|S[0-9]|P1|P2|P3)$", "i");
 const rePeriodMinute = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|[0-9]{1,2}:[0-9]{2})$");
-const reDateTime = new RegExp("([0-9]{1,2}:[0-9]{2})\s*[•·|-]?\s*([0-9]{1,2}\.[0-9]{2}|[0-9]{1,2}\s+[A-Za-z]{3})?");
-const reTimePrefixDot = new RegExp("^[0-9]{1,2}:[0-9]{2}\s*•");
+const reDateTime = new RegExp("([0-9]{1,2}:[0-9]{2})" + BS + "s*[•·|-]?" + BS + "s*([0-9]{1,2}" + BS + ".[0-9]{2}|[0-9]{1,2}" + BS + "s+[A-Za-z]{3})?");
+const reTimePrefixDot = new RegExp("^[0-9]{1,2}:[0-9]{2}" + BS + "s*•");
 const reScoreNum = new RegExp("^[0-9]{1,3}$");
-const reExtraStats = new RegExp("^[0-9]+:[0-9]+\s*[0-9]+:[0-9]+$");
-const reSingleOdds = new RegExp("^([0-9]+\.[0-9]{2}|[+-][0-9]{3})$");
-const reRangeOdds = new RegExp("^([0-9]+\.[0-9]{1,2})\s*-\s*[0-9]+\.[0-9]{1,2}$");
-const reAnyNum = new RegExp("^([0-9]+(?:\.[0-9]+)?|[+-][0-9]{3})$");
+const reExtraStats = new RegExp("^[0-9]+:[0-9]+" + BS + "s*[0-9]+:[0-9]+$");
+const reSingleOdds = new RegExp("^([0-9]+" + BS + ".[0-9]{2}|[+-][0-9]{3})$");
+const reRangeOdds = new RegExp("^([0-9]+" + BS + ".[0-9]{1,2})" + BS + "s*-" + BS + "s*[0-9]+" + BS + ".[0-9]{1,2}$");
+const reAnyNum = new RegExp("^([0-9]+(?:" + BS + ".[0-9]+)?|[+-][0-9]{3})$");
 const allCards = Array.from(document.querySelectorAll("div")).filter((el) => {
 const txt = el.innerText || "";
 const lowTxt = txt.toLowerCase();

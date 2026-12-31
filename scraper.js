@@ -1,7 +1,23 @@
 const { chromium } = require("playwright");
+const fs = require("fs");
+const path = require("path");
 
 const WEBAPP_URL = process.env.GAS_WEBAPP_URL;
 const SECRET_TOKEN = process.env.GAS_SECRET;
+const SHOT_DIR = path.join(__dirname, "debug_shots");
+
+async function saveDebugShot(page, filename) {
+  try {
+    if (!fs.existsSync(SHOT_DIR)) {
+      fs.mkdirSync(SHOT_DIR, { recursive: true });
+    }
+    const fullPath = path.join(SHOT_DIR, filename);
+    await page.screenshot({ path: fullPath, fullPage: false });
+    console.log("    [Chup anh] -> " + filename);
+  } catch (e) {
+    console.log("    [Loi chup anh " + filename + "]: " + e.message);
+  }
+}
 
 function convertAmericanToDecimal(rawOdds) {
   const BS = String.fromCharCode(92);
@@ -252,19 +268,16 @@ async function extractCurrentViewMatches(page, sportConfig, isLiveMode, dateTags
 
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(800);
-
-  const items = await page.evaluate(({ cfg, isLive, dTags }) => {
-    const BS = String.fromCharCode(92);
-    const results = new Array();
-    const betKeywordsLower = new Array(
-      "to win", "won", "lost", "total", "corners", "both teams", "handicap",
-      "over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half",
-      "points", "games", "sets", "goals", "draw"
-    );
-
-    const ignoreExactTexts = new Array(
-      "halftime", "half time", "ended", "interrupted", "postponed",
-      "live", "not started", "show more", "overtime", "penalties", "on pen.",
+const BS = String.fromCharCode(92);
+const results = new Array();
+const betKeywordsLower = new Array(
+"to win", "won", "lost", "total", "corners", "both teams", "handicap",
+"over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half",
+"points", "games", "sets", "goals", "draw"
+);
+const ignoreExactTexts = new Array(
+"halftime", "half time", "ended", "interrupted", "postponed",
+"live", "not started", "show more", "overtime", "penalties", "on pen.",
 "safe bets only", "active", "pre-match", "match result", "trends", "upcoming"
 );
 const finishedStatuses = new Array(
@@ -527,12 +540,15 @@ await page.goto(liveRoot, { waitUntil: "domcontentloaded", timeout: 45000 });
 await page.waitForSelector("img[alt]", { timeout: 10000 }).catch(() => {});
 await page.waitForTimeout(2000);
 await dismissPopups(page);
+await saveDebugShot(page, "01_open_live_root.png");
 await switchMainModeTab(page, "Live");
+await saveDebugShot(page, "02_after_click_live_tab.png");
 for (let i = 0; i < sportsList.length; i++) {
 const sp = sportsList.at(i);
 try {
 await switchSportIconTab(page, sp, true);
 await applyLiveSafeFilters(page, sp.label);
+await saveDebugShot(page, "0" + (3 + i) + "live" + sp.sportKey + ".png");
 const liveItems = await extractCurrentViewMatches(page, sp, true, dateTags);
 liveItems.forEach((it) => {
 const dKey = (it.sport + "|" + it.homeTeam + "|" + it.awayTeam + "|" + it.betPick).toLowerCase();
@@ -546,11 +562,13 @@ console.log("Canh bao luot LIVE " + sp.label + ": " + errLive.message);
 }
 }
 await switchMainModeTab(page, "Pre-match");
+await saveDebugShot(page, "06_after_click_prematch_tab.png");
 for (let j = 0; j < sportsList.length; j++) {
 const spUp = sportsList.at(j);
 try {
 await switchSportIconTab(page, spUp, false);
 await applyUpcomingSortFilter(page, spUp.label);
+await saveDebugShot(page, "0" + (7 + j) + "prematch" + spUp.sportKey + ".png");
 const upItems = await extractCurrentViewMatches(page, spUp, false, dateTags);
 upItems.forEach((it) => {
 const dKey = (it.sport + "|" + it.homeTeam + "|" + it.awayTeam + "|" + it.betPick).toLowerCase();
@@ -583,3 +601,4 @@ runAllSportsScraper().catch((err) => {
 console.error("Loi nghiem trong:", err);
 process.exit(1);
 });
+  const items = await page.evaluate(({ cfg, isLive, dTags }) => {

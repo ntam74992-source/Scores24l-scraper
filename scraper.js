@@ -69,46 +69,33 @@ async function configureFooterOddsAndGmt7(page, firstUrl) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(1000);
 
-    const oddsStatus = await page.evaluate(() => {
-      const footer = document.querySelector("footer") || document.body;
-      const btns = Array.from(footer.querySelectorAll("button, div[role='button']"));
-      const usBtn = btns.find((b) => (b.innerText || "").indexOf("US (") !== -1);
-      if (usBtn) { usBtn.click(); return "OPENED_US"; }
-      const euBtn = btns.find((b) => (b.innerText || "").indexOf("EU (") !== -1);
-      if (euBtn) return "ALREADY_EU";
-      return "NOT_FOUND";
-    });
-
-    if (oddsStatus === "OPENED_US") {
+    const usBtn = page.locator('footer button:has-text("US ("), footer div[role="button"]:has-text("US (")').first();
+    if ((await usBtn.count()) > 0) {
+      await usBtn.click({ timeout: 2000 }).catch(() => {});
       await page.waitForTimeout(700);
-      await page.evaluate(() => {
-        const opts = Array.from(document.querySelectorAll("div, li, button, span"));
-        const euOpt = opts.find((el) => (el.innerText || "").trim().indexOf("EU (") === 0 && el.children.length === 0);
-        if (euOpt) euOpt.click();
-      });
-      await page.waitForTimeout(1200);
-      console.log("  [Cai dat Chan trang] -> Da chuyen Odds sang EU");
+      const euOpt = page.locator('text=/^EU \\(/').first();
+      if ((await euOpt.count()) > 0) {
+        await euOpt.click({ timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(1200);
+        console.log("  [Cai dat Chan trang] -> Da chuyen Odds sang EU");
+      }
+    } else {
+      console.log("  [Cai dat Chan trang] -> Odds da o EU hoac khong thay US");
     }
 
-    const tzStatus = await page.evaluate(() => {
-      const footer = document.querySelector("footer") || document.body;
-      const btns = Array.from(footer.querySelectorAll("button, div[role='button']"));
-      const tzBtn = btns.find((b) => (b.innerText || "").indexOf("(GMT") !== -1);
-      if (!tzBtn) return "NOT_FOUND";
-      if ((tzBtn.innerText || "").indexOf("GMT+07:00") !== -1) return "ALREADY_GMT7";
-      tzBtn.click();
-      return "OPENED_TZ";
-    });
-
-    if (tzStatus === "OPENED_TZ") {
-      await page.waitForTimeout(700);
-      await page.evaluate(() => {
-        const opts = Array.from(document.querySelectorAll("div, li, button, span"));
-        const gmt7 = opts.find((el) => (el.innerText || "").indexOf("(GMT+07:00)") !== -1 && el.children.length === 0);
-        if (gmt7) gmt7.click();
-      });
-      await page.waitForTimeout(1500);
-      console.log("  [Cai dat Chan trang] -> Da chuyen Mui gio sang GMT+07:00");
+    const tzBtn = page.locator('footer button:has-text("(GMT"), footer div[role="button"]:has-text("(GMT")').first();
+    if ((await tzBtn.count()) > 0) {
+      const tzTxt = (await tzBtn.innerText().catch(() => "")) || "";
+      if (tzTxt.indexOf("GMT+07:00") === -1) {
+        await tzBtn.click({ timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(700);
+        const gmt7Opt = page.locator('text=/GMT\\+07:00/').first();
+        if ((await gmt7Opt.count()) > 0) {
+          await gmt7Opt.click({ timeout: 2000 }).catch(() => {});
+          await page.waitForTimeout(1500);
+          console.log("  [Cai dat Chan trang] -> Da chuyen Mui gio sang GMT+07:00");
+        }
+      }
     }
 
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -145,23 +132,16 @@ async function selectSportInLivePage(page, sportConfig) {
 
 async function applyLiveFilters(page, sportLabel) {
   try {
-    const openedAll = await page.evaluate(() => {
-      const root = document.querySelector("main") || document.body;
-      const els = Array.from(root.querySelectorAll("button, div[role='button'], span, div"));
-      const allFilter = els.find((el) => (el.innerText || "").trim() === "All" && el.parentElement && el.parentElement.innerText.indexOf("Markets") !== -1 && el.children.length <= 2);
-      if (allFilter) { allFilter.click(); return "OPENED_ALL"; }
-      return "NOT_FOUND";
-    });
-    if (openedAll === "OPENED_ALL") {
+    const allStatusBtn = page.locator('main button:has-text("All"), main div[role="button"]:has-text("All")').last();
+    if ((await allStatusBtn.count()) > 0) {
+      await allStatusBtn.click({ timeout: 2000 }).catch(() => {});
       await page.waitForTimeout(700);
-      await page.evaluate(() => {
-        const root = document.querySelector("main") || document.body;
-        const opts = Array.from(root.querySelectorAll("div, li, button, span"));
-        const act = opts.find((el) => (el.innerText || "").trim() === "Active" && el.children.length === 0);
-        if (act) act.click();
-      });
-      await page.waitForTimeout(1500);
-      console.log("    [Trang thai Live - " + sportLabel + "] -> Active");
+      const actOpt = page.locator('text=/^Active$/i').first();
+      if ((await actOpt.count()) > 0) {
+        await actOpt.click({ timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        console.log("    [Trang thai Live - " + sportLabel + "] -> Active");
+      }
     }
   } catch (e) {}
 
@@ -239,95 +219,80 @@ async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
     prevCardCount = currentCardCount;
 
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-await page.waitForTimeout(800);
-await purgeAdsAndPopups(page);
-const clickedMore = await page.evaluate(() => {
-const root = document.querySelector("main") || document.body;
-const btns = Array.from(root.querySelectorAll("button, a, div[role='button']"));
-const moreBtn = btns.find((b) => {
-const t = (b.innerText || "").trim().toLowerCase();
-return t === "show more" || t === "load more" || t === "next";
-});
-if (moreBtn) { moreBtn.click(); return "CLICKED_MORE"; }
-return "NONE";
-});
-if (clickedMore === "NONE") await page.waitForTimeout(900);
-else await page.waitForTimeout(1600);
+    await page.waitForTimeout(800);
+    await purgeAdsAndPopups(page);
+
+    const moreBtn = page.locator('main button:has-text("Show more"), main a:has-text("Show more")').first();
+    if ((await moreBtn.count()) > 0) {
+      await moreBtn.click({ timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(1600);
+    } else {
+      await page.waitForTimeout(900);
+    }
+  }
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(300);
 }
-await page.evaluate(() => window.scrollTo(0, 0));
-await page.waitForTimeout(300);
-}
-async function applyPrematchFiltersDomOnly(page, sportLabel) {
-await purgeAdsAndPopups(page);
-try {
-const dateStep = await page.evaluate(() => {
-const root = document.querySelector("main") || document.body;
-const nodes = Array.from(root.querySelectorAll("button, div[role='button'], div, span"));
-const dateBtn = nodes.find((el) => {
-const t = (el.innerText || "").trim();
-return t === "Date" && el.parentElement && el.parentElement.innerText.indexOf("Markets") !== -1 && el.children.length <= 2;
-});
-if (!dateBtn) return "NO_DATE_BTN";
-dateBtn.click();
-return "OPENED_DATE";
-});
-if (dateStep === "OPENED_DATE") {
-await page.waitForTimeout(700);
-const pickedToday = await page.evaluate(() => {
-const root = document.querySelector("main") || document.body;
-const opts = Array.from(root.querySelectorAll("div, li, button, span, label"));
-const todayOpt = opts.find((el) => (el.innerText || "").trim() === "Today" && el.children.length === 0);
-if (todayOpt) {
-todayOpt.click();
-if (todayOpt.parentElement && todayOpt.parentElement.click) todayOpt.parentElement.click();
-return "SELECTED_TODAY";
-}
-return "NO_TODAY_OPT";
-});
-await page.waitForTimeout(1600);
-console.log("    [Loc Ngay Pre-match - " + sportLabel + "] -> " + dateStep + " / " + pickedToday);
-}
-} catch (e) {}
-try {
-const sortStep = await page.evaluate(() => {
-const root = document.querySelector("main") || document.body;
-const nodes = Array.from(root.querySelectorAll("button, div[role='button'], div, span"));
-const marketsNode = nodes.find((el) => (el.innerText || "").trim() === "Markets" && el.children.length <= 2);
-if (!marketsNode) return "NO_MARKETS";
-let bar = marketsNode.parentElement;
-for (let up = 0; up < 5; up++) {
-if (!bar) break;
-const txt = bar.innerText || "";
-if (txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1) {
-const first = bar.firstElementChild;
-if (first) {
-first.click();
-const inner = first.querySelector("button, div[role='button'], svg");
-if (inner && inner.click) inner.click();
-return "OPENED_SORT";
-}
+
+async function applyPrematchSortThenToday(page, sportLabel) {
+  await purgeAdsAndPopups(page);
+
+  // BUOC 1: BAM SAP XEP (UPCOMING) TRUOC
+  try {
+    await page.evaluate(() => {
+      const root = document.querySelector("main") || document.body;
+      const marketsNode = Array.from(root.querySelectorAll("*")).find((el) => (el.innerText || "").trim() === "Markets" && el.children.length === 0);
+      if (!marketsNode) return;
+      let bar = marketsNode.parentElement;
+      for (let up = 0; up < 5; up++) {
+        if (!bar) break;
+if ((bar.innerText || "").indexOf("Tournaments") !== -1 && bar.firstElementChild) {
+bar.firstElementChild.setAttribute("data-codenew-sort", "1");
+break;
 }
 bar = bar.parentElement;
 }
-return "NO_BAR";
 });
-if (sortStep === "OPENED_SORT") {
-await page.waitForTimeout(700);
-const pickedUpcoming = await page.evaluate(() => {
-const root = document.querySelector("main") || document.body;
-const opts = Array.from(root.querySelectorAll("div, li, button, span, label"));
-const upOpt = opts.find((el) => (el.innerText || "").trim().toLowerCase() === "upcoming" && el.children.length === 0);
-if (upOpt) {
-upOpt.click();
-if (upOpt.parentElement && upOpt.parentElement.click) upOpt.parentElement.click();
-return "SELECTED_UPCOMING";
-}
-return "NO_UPCOMING_OPT";
-});
+const sortLocator = page.locator('[data-codenew-sort="1"]').first();
+if ((await sortLocator.count()) > 0) {
+await sortLocator.click({ timeout: 2500 });
+await page.waitForTimeout(800);
+const upOpt = page.locator('text=/^upcoming$/i').first();
+if ((await upOpt.count()) > 0) {
+await upOpt.click({ timeout: 2500 });
 await page.waitForTimeout(1800);
-console.log("    [Sap xep Pre-match - " + sportLabel + "] -> " + sortStep + " / " + pickedUpcoming);
+console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> DA CHON UPCOMING");
+} else {
+console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> Da bam icon nhung khong thay chu upcoming");
 }
-} catch (e) {}
+} else {
+console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> Khong tim thay nut sort");
+}
+} catch (e) {
+console.log("    [Loi Buoc 1 Sap xep - " + sportLabel + "]: " + e.message);
+}
+await purgeAdsAndPopups(page);
+// BUOC 2: BAM DATE -> CHON TODAY SAU
+try {
+const dateBtn = page.locator('main button:has-text("Date"), main div[role="button"]:has-text("Date")').first();
+if ((await dateBtn.count()) > 0) {
+await dateBtn.click({ timeout: 2500 });
+await page.waitForTimeout(800);
+const todayOpt = page.locator('text=/^Today$/i').first();
+if ((await todayOpt.count()) > 0) {
+await todayOpt.click({ timeout: 2500 });
+await page.waitForTimeout(1800);
+console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> DA CHON TODAY");
+} else {
+console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Da mo Date nhung khong thay Today");
+}
+} else {
+console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> Khong tim thay nut Date");
+}
+} catch (e) {
+console.log("    [Loi Buoc 2 Loc Ngay - " + sportLabel + "]: " + e.message);
+}
 await purgeAdsAndPopups(page);
 await page.evaluate(() => window.scrollTo(0, 0));
 }
@@ -532,7 +497,7 @@ await page.waitForSelector("img[alt]", { timeout: 12000 }).catch(() => {});
 await page.waitForTimeout(2500);
 await purgeAdsAndPopups(page);
 await page.evaluate(() => window.scrollTo(0, 0));
-await applyPrematchFiltersDomOnly(page, spUp.label);
+await applyPrematchSortThenToday(page, spUp.label);
 await saveDebugShot(page, "0" + (j + 4) + "prematch" + spUp.sportKey + ".png");
 const upItems = await extractMatchesFromPage(page, spUp, false, dateTags);
 upItems.forEach((it) => {

@@ -147,161 +147,252 @@ async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
   await page.waitForTimeout(2200);
 }
 
-async function applyLiveFilters(page, sportLabel) {
-  try {
-    const statusAllLoc = page.locator('main :text-is("All")').first();
-    if ((await statusAllLoc.count()) > 0) {
-      await statusAllLoc.click({ timeout: 2000 }).catch(() => {});
-      await page.waitForTimeout(700);
-      const actOpt = page.locator(':text-is("Active")').first();
-      if ((await actOpt.count()) > 0) {
-        await actOpt.click({ timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(1500);
-        console.log("    [Trang thai Live - " + sportLabel + "] -> Active");
+async function markToolbarFilterControls(page) {
+  return await page.evaluate(() => {
+    const root = document.querySelector("main") || document.body;
+    root.querySelectorAll("[data-s24-status-btn], [data-s24-day-btn]").forEach((el) => {
+      el.removeAttribute("data-s24-status-btn");
+      el.removeAttribute("data-s24-day-btn");
+    });
+
+    const allNodes = Array.from(root.querySelectorAll("*"));
+    const toolbarRow = allNodes.find((el) => {
+      const txt = el.innerText || "";
+      const hasMarkets = txt.indexOf("Markets") !== -1;
+      const hasTournaments = txt.indexOf("Tournaments") !== -1;
+      const hasDayOrDate = txt.indexOf("Date") !== -1 || txt.indexOf("Day") !== -1;
+      const hasAllOrStatus = txt.indexOf("All") !== -1 || txt.indexOf("Active") !== -1 || txt.indexOf("upcoming") !== -1 || txt.indexOf("Upcoming") !== -1;
+      return hasMarkets && hasTournaments && hasDayOrDate && hasAllOrStatus && txt.length < 220;
+    });
+
+    let foundStatus = false;
+    let foundDay = false;
+
+    if (toolbarRow) {
+      const leaves = Array.from(toolbarRow.querySelectorAll("button, div[role='button'], span, div")).filter((el) => {
+        const t = (el.innerText || "").trim();
+        return t.length > 0 && t.length <= 20 && el.children.length === 0;
+      });
+
+      const statusLeaf = leaves.find((el) => {
+        const t = (el.innerText || "").trim().toLowerCase();
+        return t === "all" || t === "active" || t === "upcoming";
+      });
+      if (statusLeaf) {
+        const clickTarget = statusLeaf.closest("button, [role='button']") || statusLeaf.parentElement || statusLeaf;
+        clickTarget.setAttribute("data-s24-status-btn", "1");
+        foundStatus = true;
+      }
+
+      const dayLeaf = leaves.find((el) => {
+        const t = (el.innerText || "").trim().toLowerCase();
+        return t === "date" || t === "day" || t === "today" || t === "tomorrow";
+      });
+      if (dayLeaf) {
+        const clickTarget = dayLeaf.closest("button, [role='button']") || dayLeaf.parentElement || dayLeaf;
+        clickTarget.setAttribute("data-s24-day-btn", "1");
+        foundDay = true;
       }
     }
-  } catch (e) {}
 
-  try {
-    const toggled = await page.evaluate(() => {
-      const root = document.querySelector("main") || document.body;
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
-      let labelEl = null, node;
-      while ((node = walker.nextNode())) {
-        if (node.nodeValue && node.nodeValue.trim().toLowerCase() === "safe bets only") {
-          labelEl = node.parentElement;
+    if (!foundStatus) {
+      const allLeaves = allNodes.filter((el) => {
+        const t = (el.innerText || "").trim();
+        return (t === "All" || t === "Active" || t.toLowerCase() === "upcoming") && el.children.length === 0;
+      });
+      for (let i = 0; i < allLeaves.length; i++) {
+        const leaf = allLeaves.at(i);
+        const parentTxt = (leaf.parentElement && leaf.parentElement.parentElement) ? (leaf.parentElement.parentElement.innerText || "") : "";
+        if (parentTxt.indexOf("Soccer") === -1 && parentTxt.indexOf("Basketball") === -1) {
+          const target = leaf.closest("button, [role='button']") || leaf.parentElement || leaf;
+          target.setAttribute("data-s24-status-btn", "1");
+          foundStatus = true;
           break;
         }
       }
-      if (!labelEl) return "NOT_FOUND";
-      let container = labelEl;
-      for (let up = 0; up < 4; up++) {
-        if (!container.parentElement) break;
-        container = container.parentElement;
-        const inp = container.querySelector('input[type="checkbox"]');
-        if (inp) {
-          if (!inp.checked) { inp.click(); return "TURNED_ON"; }
-          return "ALREADY_ON";
-        }
-        const sw = container.querySelector('[role="switch"]');
-        if (sw) {
-          if (sw.getAttribute("aria-checked") !== "true") { sw.click(); return "TURNED_ON"; }
-          return "ALREADY_ON";
-        }
+    }
+
+    if (!foundDay) {
+      const dayLeafFallback = allNodes.find((el) => {
+        const t = (el.innerText || "").trim().toLowerCase();
+        return (t === "date" || t === "day" || t === "today") && el.children.length === 0;
+      });
+      if (dayLeafFallback) {
+        const target = dayLeafFallback.closest("button, [role='button']") || dayLeafFallback.parentElement || dayLeafFallback;
+        target.setAttribute("data-s24-day-btn", "1");
+        foundDay = true;
       }
-      return "SKIPPED";
-    });
-    console.log("    [Safe Bets only - " + sportLabel + "] -> " + toggled);
-    if (toggled === "TURNED_ON") await page.waitForTimeout(1800);
-  } catch (e) {}
+    }
 
-  await page.evaluate(() => window.scrollTo(0, 0));
-}
-
-async function getLiveTrackingTargetCount(page) {
-  return await page.evaluate(() => {
-    const BS = String.fromCharCode(92);
-    const reTrack = new RegExp("tracking" + BS + "s+([0-9]+)" + BS + "s+live", "i");
-    const root = document.querySelector("main") || document.body;
-    const m = (root.innerText || "").match(reTrack);
-    return m ? parseInt(m.at(1), 10) : 0;
+    return { foundStatus: foundStatus, foundDay: foundDay };
   });
 }
 
-async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
-  if (targetLiveMatches <= 0) return;
-  let prevCardCount = 0;
-  let stagnantRounds = 0;
-
-  for (let step = 1; step <= 10; step++) {
-    const currentCardCount = await page.evaluate(() => {
-      const root = document.querySelector("main") || document.body;
-      const imgs = Array.from(root.querySelectorAll("img[alt]")).filter((im) => {
-        const a = (im.getAttribute("alt") || "").trim();
-        return a && a !== "en" && a !== "Empty";
-      });
-      return Math.floor(imgs.length / 2);
-    });
-
-    console.log("    [Vong lap Live " + sportLabel + " buoc " + step + "] -> Hien thi ~" + currentCardCount + "/" + targetLiveMatches + " tran");
-    if (currentCardCount >= targetLiveMatches) break;
-
-    if (currentCardCount === prevCardCount) {
-      stagnantRounds++;
-      if (stagnantRounds >= 2) break;
-    } else {
-      stagnantRounds = 0;
-    }
-    prevCardCount = currentCardCount;
-
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(800);
-
-    const moreBtn = page.locator('main :text-is("Show more")').first();
-    if ((await moreBtn.count()) > 0) {
-      await moreBtn.click({ timeout: 2000 }).catch(() => {});
-      await page.waitForTimeout(1600);
-    } else {
-      await page.waitForTimeout(900);
-    }
-  }
-
+async function applyLiveFilters(page, sportLabel) {
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(300);
-}
+  const controls = await markToolbarFilterControls(page);
 
-async function applyPrematchSortThenToday(page, sportLabel) {
-  await page.evaluate(() => window.scrollTo(0, 0));
-
-  // BUOC 1: BAM ICON SAP XEP (3 GACH BEN TRAI NUT ALL) -> CHON UPCOMING TRUOC
+  // BUOC 1: BAM ALL -> CHON ACTIVE
   try {
-    const marked = await page.evaluate(() => {
+    if (controls.foundStatus) {
+      const statusBtn = page.locator('[data-s24-status-btn="1"]').first();
+      await statusBtn.click({ timeout: 2500 }).catch(() => {});
+      await page.waitForTimeout(800);
+      const actOpt = page.locator(':text-is("Active"), :text-is("active")').first();
+if ((await actOpt.count()) > 0) {
+await actOpt.click({ timeout: 2500 }).catch(() => {});
+await page.waitForTimeout(1600);
+console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> All -> Active");
+} else {
+await page.keyboard.press("Escape").catch(() => {});
+console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> Khong thay tuy chon Active");
+}
+} else {
+console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> Khong tim thay nut All");
+}
+} catch (e) {}
+// BUOC 2: BAM DAY / DATE -> CHON TODAY
+try {
+await markToolbarFilterControls(page);
+const dayBtn = page.locator('[data-s24-day-btn="1"]').first();
+if ((await dayBtn.count()) > 0) {
+await dayBtn.click({ timeout: 2500 }).catch(() => {});
+await page.waitForTimeout(800);
+const todayOpt = page.locator(':text-is("Today"), :text-is("today")').first();
+if ((await todayOpt.count()) > 0) {
+await todayOpt.click({ timeout: 2500 }).catch(() => {});
+await page.waitForTimeout(1600);
+console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Day -> Today");
+} else {
+await page.keyboard.press("Escape").catch(() => {});
+console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Khong thay tuy chon Today");
+}
+} else {
+console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Khong tim thay nut Day/Date");
+}
+} catch (e) {}
+// BUOC 3: BAT SAFE BETS ONLY
+try {
+const toggled = await page.evaluate(() => {
 const root = document.querySelector("main") || document.body;
-const allNodes = Array.from(root.querySelectorAll("*"));
-const dateLeaf = allNodes.find((el) => (el.innerText || "").trim() === "Date" && el.children.length === 0);
-if (!dateLeaf) return "NO_DATE_LEAF";
-let row = dateLeaf.parentElement;
-for (let up = 0; up < 6; up++) {
-if (!row) break;
-const txt = row.innerText || "";
-if (txt.indexOf("Markets") !== -1 && txt.indexOf("Date") !== -1 && txt.indexOf("Tournaments") !== -1) {
-const firstBlock = row.firstElementChild;
-if (firstBlock) {
-firstBlock.setAttribute("data-codenew-sort", "1");
-return "MARKED_FIRST_BLOCK";
+const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+let labelEl = null, node;
+while ((node = walker.nextNode())) {
+if (node.nodeValue && node.nodeValue.trim().toLowerCase() === "safe bets only") {
+labelEl = node.parentElement;
+break;
 }
 }
-row = row.parentElement;
+if (!labelEl) return "NOT_FOUND";
+let container = labelEl;
+for (let up = 0; up < 4; up++) {
+if (!container.parentElement) break;
+container = container.parentElement;
+const inp = container.querySelector('input[type="checkbox"]');
+if (inp) {
+if (!inp.checked) { inp.click(); return "TURNED_ON"; }
+return "ALREADY_ON";
 }
-return "NO_TOOLBAR_ROW";
+const sw = container.querySelector('[role="switch"]');
+if (sw) {
+if (sw.getAttribute("aria-checked") !== "true") { sw.click(); return "TURNED_ON"; }
+return "ALREADY_ON";
+}
+}
+return "SKIPPED";
 });
-if (marked === "MARKED_FIRST_BLOCK") {
-const sortBtn = page.locator('[data-codenew-sort="1"]').first();
-await sortBtn.click({ timeout: 2500 }).catch(() => {});
+console.log("    [Buoc 3 Safe Bets only - " + sportLabel + "] -> " + toggled);
+if (toggled === "TURNED_ON") await page.waitForTimeout(1800);
+} catch (e) {}
+await page.evaluate(() => window.scrollTo(0, 0));
+}
+async function applyPrematchAllUpcomingThenToday(page, sportLabel) {
+await page.evaluate(() => window.scrollTo(0, 0));
+const controls = await markToolbarFilterControls(page);
+// BUOC 1: BAM ALL -> CHON UPCOMING
+try {
+if (controls.foundStatus) {
+const statusBtn = page.locator('[data-s24-status-btn="1"]').first();
+await statusBtn.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(800);
 const upOpt = page.locator(':text-is("upcoming"), :text-is("Upcoming")').first();
 if ((await upOpt.count()) > 0) {
 await upOpt.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(1800);
-console.log("    [Buoc 1 Sap xep - " + sportLabel + "] -> DA CHON UPCOMING");
+await page.waitForTimeout(1600);
+console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> All -> upcoming");
+} else {
+await page.keyboard.press("Escape").catch(() => {});
+console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> Khong thay tuy chon upcoming");
 }
+} else {
+console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> Khong tim thay nut All");
 }
 } catch (e) {}
-// BUOC 2: BAM DATE -> CHON TODAY SAU
+// BUOC 2: BAM DAY / DATE -> CHON TODAY
 try {
-const dateBtn = page.locator('main :text-is("Date")').first();
-if ((await dateBtn.count()) > 0) {
-await dateBtn.click({ timeout: 2500 }).catch(() => {});
+await markToolbarFilterControls(page);
+const dayBtn = page.locator('[data-s24-day-btn="1"]').first();
+if ((await dayBtn.count()) > 0) {
+await dayBtn.click({ timeout: 2500 }).catch(() => {});
 await page.waitForTimeout(800);
-const todayOpt = page.locator(':text-is("Today")').first();
+const todayOpt = page.locator(':text-is("Today"), :text-is("today")').first();
 if ((await todayOpt.count()) > 0) {
 await todayOpt.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(1800);
-console.log("    [Buoc 2 Loc Ngay - " + sportLabel + "] -> DA CHON TODAY");
+await page.waitForTimeout(1600);
+console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Day -> Today");
+} else {
+await page.keyboard.press("Escape").catch(() => {});
+console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Khong thay tuy chon Today");
 }
+} else {
+console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Khong tim thay nut Day/Date");
 }
 } catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
+}
+async function getLiveTrackingTargetCount(page) {
+return await page.evaluate(() => {
+const BS = String.fromCharCode(92);
+const reTrack = new RegExp("tracking" + BS + "s+([0-9]+)" + BS + "s+live", "i");
+const root = document.querySelector("main") || document.body;
+const m = (root.innerText || "").match(reTrack);
+return m ? parseInt(m.at(1), 10) : 0;
+});
+}
+async function loadAllLivePagination(page, sportLabel, targetLiveMatches) {
+if (targetLiveMatches <= 0) return;
+let prevCardCount = 0;
+let stagnantRounds = 0;
+for (let step = 1; step <= 10; step++) {
+const currentCardCount = await page.evaluate(() => {
+const root = document.querySelector("main") || document.body;
+const imgs = Array.from(root.querySelectorAll("img[alt]")).filter((im) => {
+const a = (im.getAttribute("alt") || "").trim();
+return a && a !== "en" && a !== "Empty";
+});
+return Math.floor(imgs.length / 2);
+});
+console.log("    [Vong lap Live " + sportLabel + " buoc " + step + "] -> Hien thi ~" + currentCardCount + "/" + targetLiveMatches + " tran");
+if (currentCardCount >= targetLiveMatches) break;
+if (currentCardCount === prevCardCount) {
+stagnantRounds++;
+if (stagnantRounds >= 2) break;
+} else {
+stagnantRounds = 0;
+}
+prevCardCount = currentCardCount;
+await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+await page.waitForTimeout(800);
+const moreBtn = page.locator('main :text-is("Show more")').first();
+if ((await moreBtn.count()) > 0) {
+await moreBtn.click({ timeout: 2000 }).catch(() => {});
+await page.waitForTimeout(1600);
+} else {
+await page.waitForTimeout(900);
+}
+}
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.waitForTimeout(300);
 }
 async function extractMatchesFromPage(page, sportConfig, isLiveMode, dateTags) {
 const modeTag = isLiveMode ? "LIVE" : "UPCOMING";
@@ -309,7 +400,7 @@ const items = await page.evaluate(({ cfg, isLive, dTags }) => {
 const BS = String.fromCharCode(92);
 const results = new Array();
 const betKeywordsLower = new Array("to win", "won", "lost", "total", "corners", "both teams", "handicap", "over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half", "points", "games", "sets", "goals", "draw");
-const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "active", "pre-match", "match result", "trends", "upcoming", "today", "tomorrow");
+const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "active", "pre-match", "match result", "trends", "upcoming", "today", "tomorrow", "day", "date");
 const finishedStatuses = new Array("ended", "finished", "ft", "aet", "after penalties", "postponed", "canceled", "cancelled", "interrupted");
 const reMinuteSuffix = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|OT|ET|[0-9]{2}:[0-9]{2})$");
 const rePeriodPrefix = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set [0-9]|Game [0-9]|S[0-9]|P1|P2|P3)$", "i");
@@ -421,7 +512,19 @@ const prevLine = (idx > 0) ? lines.at(idx - 1) : "";
 let triggerText = "-";
 if (nextLine && nextLine.toLowerCase().indexOf("in ") !== -1 && nextLine.length > 8) triggerText = nextLine;
 else if (prevLine.length > 10 && ignoreExactTexts.indexOf(prevLine.toLowerCase()) === -1 && !reAnyNum.test(prevLine) && prevLine.indexOf(homeTeam) === -1) triggerText = prevLine;
-results.push({ sport: cfg.sportKey, countryLeague: countryLeague, status: formattedStatus, homeTeam: homeTeam, awayTeam: awayTeam, scoreAndStats: scoreAndStats, triggerText: triggerText, betPick: line, rawOdds: rawOdds, matchLink: matchLink, isLive: isLive });
+results.push({
+sport: cfg.sportKey,
+countryLeague: countryLeague,
+status: formattedStatus,
+homeTeam: homeTeam,
+awayTeam: awayTeam,
+scoreAndStats: scoreAndStats,
+triggerText: triggerText,
+betPick: line,
+rawOdds: rawOdds,
+matchLink: matchLink,
+isLive: isLive
+});
 }
 });
 return results;
@@ -433,7 +536,18 @@ if (!it.isLive) {
 const oddNum = parseFloat(decimalOdds);
 if (isNaN(oddNum) || oddNum < 1.25 || oddNum > 2.20) return null;
 }
-return { sport: it.sport, countryLeague: it.countryLeague, status: it.status, homeTeam: it.homeTeam, awayTeam: it.awayTeam, scoreAndStats: it.scoreAndStats, triggerText: it.triggerText, betPick: it.betPick, oddsAndResult: decimalOdds + " | " + (it.isLive ? "Đang chạy ⏳" : "Sắp đá 🕒"), matchLink: it.matchLink };
+return {
+sport: it.sport,
+countryLeague: it.countryLeague,
+status: it.status,
+homeTeam: it.homeTeam,
+awayTeam: it.awayTeam,
+scoreAndStats: it.scoreAndStats,
+triggerText: it.triggerText,
+betPick: it.betPick,
+oddsAndResult: decimalOdds + " | " + (it.isLive ? "Đang chạy ⏳" : "Sắp đá 🕒"),
+matchLink: it.matchLink
+};
 }).filter(Boolean);
 if (!isLiveMode && formattedItems.length > 20) formattedItems = formattedItems.slice(0, 20);
 console.log("    -> Thu duoc " + formattedItems.length + " keo [" + modeTag + "] cho mon " + sportConfig.label);
@@ -498,7 +612,7 @@ const spUp = sportsList.at(j);
 try {
 console.log("[PRE-MATCH " + (j + 1) + "/3] Chon mon: " + spUp.label);
 await selectSportByHrefOrBar(page, spUp, spUp.upcomingUrl);
-await applyPrematchSortThenToday(page, spUp.label);
+await applyPrematchAllUpcomingThenToday(page, spUp.label);
 const upItems = await extractMatchesFromPage(page, spUp, false, dateTags);
 upItems.forEach((it) => {
 const dKey = (it.sport + "|" + it.homeTeam + "|" + it.awayTeam + "|" + it.betPick).toLowerCase();
@@ -507,7 +621,11 @@ if (!seenDedupeKeys.has(dKey)) { seenDedupeKeys.add(dKey); allMatches.push(it); 
 } catch (errUp) { console.log("Canh bao PRE-MATCH " + spUp.label + ": " + errUp.message); }
 }
 console.log("Tong cong 6 luot quet: " + allMatches.length + " keo sach.");
-const response = await fetch(WEBAPP_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secret: SECRET_TOKEN, source: "scores24_trends", matches: allMatches }) });
+const response = await fetch(WEBAPP_URL, {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+body: JSON.stringify({ secret: SECRET_TOKEN, source: "scores24_trends", matches: allMatches })
+});
 console.log("Phan hoi GAS: " + (await response.text()));
 } finally {
 await browser.close();

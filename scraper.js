@@ -147,128 +147,147 @@ async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
   await page.waitForTimeout(2200);
 }
 
-async function markToolbarFilterControls(page) {
+async function markToolbarControlsByGeometry(page) {
   return await page.evaluate(() => {
     const root = document.querySelector("main") || document.body;
-    root.querySelectorAll("[data-s24-status-btn], [data-s24-day-btn]").forEach((el) => {
+    root.querySelectorAll("[data-s24-sort-btn], [data-s24-status-btn], [data-s24-date-btn]").forEach((el) => {
+      el.removeAttribute("data-s24-sort-btn");
       el.removeAttribute("data-s24-status-btn");
-      el.removeAttribute("data-s24-day-btn");
+      el.removeAttribute("data-s24-date-btn");
     });
 
     const allNodes = Array.from(root.querySelectorAll("*"));
-    const toolbarRow = allNodes.find((el) => {
-      const txt = el.innerText || "";
-      const hasMarkets = txt.indexOf("Markets") !== -1;
-      const hasTournaments = txt.indexOf("Tournaments") !== -1;
-      const hasDayOrDate = txt.indexOf("Date") !== -1 || txt.indexOf("Day") !== -1;
-      const hasAllOrStatus = txt.indexOf("All") !== -1 || txt.indexOf("Active") !== -1 || txt.indexOf("upcoming") !== -1 || txt.indexOf("Upcoming") !== -1;
-      return hasMarkets && hasTournaments && hasDayOrDate && hasAllOrStatus && txt.length < 220;
+    const marketsLeaf = allNodes.find((el) => {
+      const t = (el.innerText || "").trim();
+      const r = el.getBoundingClientRect();
+      return t === "Markets" && el.children.length === 0 && r.width > 0 && r.height > 0;
+    });
+
+    if (!marketsLeaf) {
+      return { foundSort: false, foundStatus: false, foundDate: false };
+    }
+
+    const mRect = marketsLeaf.getBoundingClientRect();
+    const rowMidY = mRect.top + mRect.height / 2;
+
+    const sameRowLeaves = allNodes.filter((el) => {
+      if (el.children.length > 0) return false;
+      const t = (el.innerText || "").trim();
+      if (!t || t.length > 22) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      const midY = r.top + r.height / 2;
+      return Math.abs(midY - rowMidY) <= 18;
     });
 
     let foundStatus = false;
-    let foundDay = false;
+    let foundDate = false;
+    let statusLeftX = mRect.left;
 
-    if (toolbarRow) {
-      const leaves = Array.from(toolbarRow.querySelectorAll("button, div[role='button'], span, div")).filter((el) => {
-        const t = (el.innerText || "").trim();
-        return t.length > 0 && t.length <= 20 && el.children.length === 0;
-      });
+    const statusLeaf = sameRowLeaves.find((el) => {
+      const t = (el.innerText || "").trim().toLowerCase();
+      const r = el.getBoundingClientRect();
+      return r.left < mRect.left && (t === "all" || t === "active" || t === "inactive");
+    });
 
-      const statusLeaf = leaves.find((el) => {
-        const t = (el.innerText || "").trim().toLowerCase();
-        return t === "all" || t === "active" || t === "upcoming";
-      });
-      if (statusLeaf) {
-        const clickTarget = statusLeaf.closest("button, [role='button']") || statusLeaf.parentElement || statusLeaf;
-        clickTarget.setAttribute("data-s24-status-btn", "1");
-        foundStatus = true;
-      }
-
-      const dayLeaf = leaves.find((el) => {
-        const t = (el.innerText || "").trim().toLowerCase();
-        return t === "date" || t === "day" || t === "today" || t === "tomorrow";
-      });
-      if (dayLeaf) {
-        const clickTarget = dayLeaf.closest("button, [role='button']") || dayLeaf.parentElement || dayLeaf;
-        clickTarget.setAttribute("data-s24-day-btn", "1");
-        foundDay = true;
-      }
+    if (statusLeaf) {
+      statusLeftX = statusLeaf.getBoundingClientRect().left;
+      const target = statusLeaf.closest("button, [role='button']") || statusLeaf.parentElement || statusLeaf;
+      target.setAttribute("data-s24-status-btn", "1");
+      foundStatus = true;
     }
 
-    if (!foundStatus) {
-      const allLeaves = allNodes.filter((el) => {
-        const t = (el.innerText || "").trim();
-        return (t === "All" || t === "Active" || t.toLowerCase() === "upcoming") && el.children.length === 0;
-      });
-      for (let i = 0; i < allLeaves.length; i++) {
-        const leaf = allLeaves.at(i);
-        const parentTxt = (leaf.parentElement && leaf.parentElement.parentElement) ? (leaf.parentElement.parentElement.innerText || "") : "";
-        if (parentTxt.indexOf("Soccer") === -1 && parentTxt.indexOf("Basketball") === -1) {
-          const target = leaf.closest("button, [role='button']") || leaf.parentElement || leaf;
-          target.setAttribute("data-s24-status-btn", "1");
-          foundStatus = true;
-          break;
-        }
-      }
+    const dateLeaf = sameRowLeaves.find((el) => {
+      const t = (el.innerText || "").trim().toLowerCase();
+      const r = el.getBoundingClientRect();
+      return r.left > mRect.left && (t === "date" || t === "day" || t === "today" || t === "tomorrow" || t === "after tomorrow");
+    });
+
+    if (dateLeaf) {
+      const target = dateLeaf.closest("button, [role='button']") || dateLeaf.parentElement || dateLeaf;
+      target.setAttribute("data-s24-date-btn", "1");
+      foundDate = true;
     }
 
-    if (!foundDay) {
-      const dayLeafFallback = allNodes.find((el) => {
-        const t = (el.innerText || "").trim().toLowerCase();
-        return (t === "date" || t === "day" || t === "today") && el.children.length === 0;
-      });
-      if (dayLeafFallback) {
-        const target = dayLeafFallback.closest("button, [role='button']") || dayLeafFallback.parentElement || dayLeafFallback;
-        target.setAttribute("data-s24-day-btn", "1");
-        foundDay = true;
-      }
+    let foundSort = false;
+    const leftClickables = Array.from(root.querySelectorAll("button, [role='button'], div, span, svg")).filter((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.width > 70 || r.height < 12 || r.height > 55) return false;
+      const midY = r.top + r.height / 2;
+      return Math.abs(midY - rowMidY) <= 18 && r.right <= statusLeftX - 2 && r.left >= 10;
+    });
+
+    leftClickables.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    if (leftClickables.length > 0) {
+      const firstEl = leftClickables.at(0);
+      const target = firstEl.closest("button, [role='button']") || firstEl;
+      target.setAttribute("data-s24-sort-btn", "1");
+      foundSort = true;
     }
 
-    return { foundStatus: foundStatus, foundDay: foundDay };
+    return { foundSort: foundSort, foundStatus: foundStatus, foundDate: foundDate };
   });
 }
 
-async function applyLiveFilters(page, sportLabel) {
-  await page.evaluate(() => window.scrollTo(0, 0));
-  const controls = await markToolbarFilterControls(page);
+async function selectDropdownOption(page, optionLabels) {
+  await page.waitForTimeout(750);
+  const picked = await page.evaluate((labels) => {
+    const lowerTargets = labels.map((l) => l.toLowerCase());
+    const candidates = Array.from(document.querySelectorAll("div, span, li, button, p, label")).filter((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.top < 150) return false;
+      const t = (el.innerText || "").trim().toLowerCase();
+      return lowerTargets.indexOf(t) !== -1;
+    });
 
-  // BUOC 1: BAM ALL -> CHON ACTIVE
-  try {
-    if (controls.foundStatus) {
-      const statusBtn = page.locator('[data-s24-status-btn="1"]').first();
-      await statusBtn.click({ timeout: 2500 }).catch(() => {});
-      await page.waitForTimeout(800);
-      const actOpt = page.locator(':text-is("Active"), :text-is("active")').first();
-if ((await actOpt.count()) > 0) {
-await actOpt.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(1600);
-console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> All -> Active");
-} else {
-await page.keyboard.press("Escape").catch(() => {});
-console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> Khong thay tuy chon Active");
+    candidates.sort((a, b) => a.children.length - b.children.length);
+    if (candidates.length > 0) {
+      const leaf = candidates.at(0);
+const clickBox = leaf.closest("button, li, [role='option'], [role='menuitem']") || leaf.parentElement || leaf;
+clickBox.click();
+return (leaf.innerText || "").trim();
 }
+return "";
+}, optionLabels);
+if (picked) {
+await page.waitForTimeout(1600);
+return picked;
+}
+for (let i = 0; i < optionLabels.length; i++) {
+const loc = page.locator(':text-is("' + optionLabels.at(i) + '")').last();
+if ((await loc.count()) > 0 && (await loc.isVisible().catch(() => false))) {
+await loc.click({ timeout: 2000 }).catch(() => {});
+await page.waitForTimeout(1600);
+return optionLabels.at(i);
+}
+}
+await page.keyboard.press("Escape").catch(() => {});
+return "";
+}
+async function applyLiveFilters(page, sportLabel) {
+await page.evaluate(() => window.scrollTo(0, 0));
+const controls = await markToolbarControlsByGeometry(page);
+// BUOC 1: BAM NUT ALL (BEN PHAI ICON SAP XEP) -> CHON ACTIVE
+try {
+if (controls.foundStatus) {
+const statusBtn = page.locator('[data-s24-status-btn="1"]').first();
+await statusBtn.click({ timeout: 2500 }).catch(() => {});
+const chosen = await selectDropdownOption(page, new Array("Active", "active"));
+console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> " + (chosen ? ("All -> " + chosen) : "Khong thay Active"));
 } else {
 console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> Khong tim thay nut All");
 }
 } catch (e) {}
-// BUOC 2: BAM DAY / DATE -> CHON TODAY
+// BUOC 2: BAM NUT DATE / DAY -> CHON TODAY
 try {
-await markToolbarFilterControls(page);
-const dayBtn = page.locator('[data-s24-day-btn="1"]').first();
-if ((await dayBtn.count()) > 0) {
-await dayBtn.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(800);
-const todayOpt = page.locator(':text-is("Today"), :text-is("today")').first();
-if ((await todayOpt.count()) > 0) {
-await todayOpt.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(1600);
-console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Day -> Today");
+await markToolbarControlsByGeometry(page);
+const dateBtn = page.locator('[data-s24-date-btn="1"]').first();
+if ((await dateBtn.count()) > 0) {
+await dateBtn.click({ timeout: 2500 }).catch(() => {});
+const chosenDay = await selectDropdownOption(page, new Array("Today", "today"));
+console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> " + (chosenDay ? ("Date -> " + chosenDay) : "Khong thay Today"));
 } else {
-await page.keyboard.press("Escape").catch(() => {});
-console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Khong thay tuy chon Today");
-}
-} else {
-console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Khong tim thay nut Day/Date");
+console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Khong tim thay nut Date/Day");
 }
 } catch (e) {}
 // BUOC 3: BAT SAFE BETS ONLY
@@ -306,46 +325,30 @@ if (toggled === "TURNED_ON") await page.waitForTimeout(1800);
 } catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
 }
-async function applyPrematchAllUpcomingThenToday(page, sportLabel) {
+async function applyPrematchSortUpcomingThenToday(page, sportLabel) {
 await page.evaluate(() => window.scrollTo(0, 0));
-const controls = await markToolbarFilterControls(page);
-// BUOC 1: BAM ALL -> CHON UPCOMING
+const controls = await markToolbarControlsByGeometry(page);
+// BUOC 1: BAM ICON SAP XEP (KE BEN NUT ALL) -> CHON UPCOMING
 try {
-if (controls.foundStatus) {
-const statusBtn = page.locator('[data-s24-status-btn="1"]').first();
-await statusBtn.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(800);
-const upOpt = page.locator(':text-is("upcoming"), :text-is("Upcoming")').first();
-if ((await upOpt.count()) > 0) {
-await upOpt.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(1600);
-console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> All -> upcoming");
+if (controls.foundSort) {
+const sortBtn = page.locator('[data-s24-sort-btn="1"]').first();
+await sortBtn.click({ timeout: 2500 }).catch(() => {});
+const chosenSort = await selectDropdownOption(page, new Array("upcoming", "Upcoming"));
+console.log("    [Buoc 1 Sap xep Pre-match - " + sportLabel + "] -> " + (chosenSort ? ("Icon Sap xep -> " + chosenSort) : "Khong thay upcoming"));
 } else {
-await page.keyboard.press("Escape").catch(() => {});
-console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> Khong thay tuy chon upcoming");
-}
-} else {
-console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> Khong tim thay nut All");
+console.log("    [Buoc 1 Sap xep Pre-match - " + sportLabel + "] -> Khong tim thay icon sap xep ke ben All");
 }
 } catch (e) {}
-// BUOC 2: BAM DAY / DATE -> CHON TODAY
+// BUOC 2: BAM NUT DATE -> CHON TODAY
 try {
-await markToolbarFilterControls(page);
-const dayBtn = page.locator('[data-s24-day-btn="1"]').first();
-if ((await dayBtn.count()) > 0) {
-await dayBtn.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(800);
-const todayOpt = page.locator(':text-is("Today"), :text-is("today")').first();
-if ((await todayOpt.count()) > 0) {
-await todayOpt.click({ timeout: 2500 }).catch(() => {});
-await page.waitForTimeout(1600);
-console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Day -> Today");
+await markToolbarControlsByGeometry(page);
+const dateBtn = page.locator('[data-s24-date-btn="1"]').first();
+if ((await dateBtn.count()) > 0) {
+await dateBtn.click({ timeout: 2500 }).catch(() => {});
+const chosenDay = await selectDropdownOption(page, new Array("Today", "today"));
+console.log("    [Buoc 2 Loc Ngay Pre-match - " + sportLabel + "] -> " + (chosenDay ? ("Date -> " + chosenDay) : "Khong thay Today"));
 } else {
-await page.keyboard.press("Escape").catch(() => {});
-console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Khong thay tuy chon Today");
-}
-} else {
-console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Khong tim thay nut Day/Date");
+console.log("    [Buoc 2 Loc Ngay Pre-match - " + sportLabel + "] -> Khong tim thay nut Date");
 }
 } catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
@@ -400,7 +403,7 @@ const items = await page.evaluate(({ cfg, isLive, dTags }) => {
 const BS = String.fromCharCode(92);
 const results = new Array();
 const betKeywordsLower = new Array("to win", "won", "lost", "total", "corners", "both teams", "handicap", "over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half", "points", "games", "sets", "goals", "draw");
-const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "active", "pre-match", "match result", "trends", "upcoming", "today", "tomorrow", "day", "date");
+const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "active", "pre-match", "match result", "trends", "upcoming", "today", "tomorrow", "after tomorrow", "day", "date", "by top ranking", "streaks", "odds");
 const finishedStatuses = new Array("ended", "finished", "ft", "aet", "after penalties", "postponed", "canceled", "cancelled", "interrupted");
 const reMinuteSuffix = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|OT|ET|[0-9]{2}:[0-9]{2})$");
 const rePeriodPrefix = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set [0-9]|Game [0-9]|S[0-9]|P1|P2|P3)$", "i");
@@ -612,7 +615,7 @@ const spUp = sportsList.at(j);
 try {
 console.log("[PRE-MATCH " + (j + 1) + "/3] Chon mon: " + spUp.label);
 await selectSportByHrefOrBar(page, spUp, spUp.upcomingUrl);
-await applyPrematchAllUpcomingThenToday(page, spUp.label);
+await applyPrematchSortUpcomingThenToday(page, spUp.label);
 const upItems = await extractMatchesFromPage(page, spUp, false, dateTags);
 upItems.forEach((it) => {
 const dKey = (it.sport + "|" + it.homeTeam + "|" + it.awayTeam + "|" + it.betPick).toLowerCase();

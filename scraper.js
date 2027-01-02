@@ -157,37 +157,57 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
     }
 
     const root = document.querySelector("main") || document.body;
-    const candidates = Array.from(root.querySelectorAll("div")).filter((el) => {
-      const txt = el.innerText || "";
-      return txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && txt.length < 360 && el.children.length >= 3;
+    const allLeaves = Array.from(root.querySelectorAll("*")).filter((el) => el.children.length === 0);
+    const marketsLeaf = allLeaves.find((el) => {
+      const t = (el.innerText || "").trim();
+      const r = el.getBoundingClientRect();
+      return t === "Markets" && r.width > 0 && r.height > 0 && r.top > 120 && r.top < 550;
     });
 
-    candidates.sort((a, b) => a.children.length - b.children.length);
-    const toolbar = candidates.at(0);
+    if (!marketsLeaf) return { status: "NO_MARKETS" };
+
+    const mRect = marketsLeaf.getBoundingClientRect();
+    const rowMidY = mRect.top + mRect.height / 2;
+
+    let toolbar = marketsLeaf.parentElement;
+    for (let up = 0; up < 6; up++) {
+      if (!toolbar) break;
+      const txt = toolbar.innerText || "";
+      if (txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && toolbar.children.length >= 3) {
+        break;
+      }
+      toolbar = toolbar.parentElement;
+    }
+
     if (!toolbar) return { status: "NO_TOOLBAR" };
 
-    const items = Array.from(toolbar.children);
-    const marketsIdx = items.findIndex((ch) => (ch.innerText || "").indexOf("Markets") !== -1);
+    const rowControls = Array.from(toolbar.children).filter((ch) => {
+      const r = ch.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && Math.abs((r.top + r.height / 2) - rowMidY) <= 22;
+    });
+
+    rowControls.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    const marketsIdx = rowControls.findIndex((ch) => (ch.innerText || "").indexOf("Markets") !== -1);
     if (marketsIdx === -1) return { status: "NO_MARKETS_IDX" };
 
     let targetWrapper = null;
-    if (cType === "FILTER_ALL") {
+    if (cType === "SORT_ARROW") {
+      if (marketsIdx >= 2) {
+        targetWrapper = rowControls.at(0);
+      }
+    } else if (cType === "FILTER_ALL") {
       for (let i = 0; i < marketsIdx; i++) {
-        const t = (items.at(i).innerText || "").trim().toLowerCase();
-        if (t === "all" || t === "active" || t === "finished" || t === "safe bets only" || t === "uninterrupted streak") {
-          targetWrapper = items.at(i);
+        const cleanT = (rowControls.at(i).innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (cleanT.indexOf("all") !== -1 || cleanT.indexOf("active") !== -1 || cleanT.indexOf("finished") !== -1 || cleanT.indexOf("safe bets") !== -1 || cleanT.indexOf("streak") !== -1) {
+          targetWrapper = rowControls.at(i);
           break;
         }
       }
-    } else if (cType === "SORT_ARROW") {
-      if (marketsIdx >= 2) {
-        targetWrapper = items.at(0);
-      }
     } else if (cType === "DATE_BTN") {
-      for (let j = marketsIdx + 1; j < items.length; j++) {
-        const t = (items.at(j).innerText || "").trim().toLowerCase();
-        if (t === "date" || t === "day" || t === "today" || t === "tomorrow" || t === "after tomorrow") {
-          targetWrapper = items.at(j);
+      for (let j = marketsIdx + 1; j < rowControls.length; j++) {
+        const cleanT = (rowControls.at(j).innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (cleanT.indexOf("date") !== -1 || cleanT.indexOf("day") !== -1 || cleanT.indexOf("today") !== -1 || cleanT.indexOf("tomorrow") !== -1) {
+          targetWrapper = rowControls.at(j);
           break;
         }
       }
@@ -197,13 +217,18 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
       return { status: "NOT_FOUND" };
     }
 
-    const curTxt = (targetWrapper.innerText || "").trim().toLowerCase();
-    if (cType === "FILTER_ALL" && curTxt === "active") return { status: "ALREADY:Active" };
-    if (cType === "DATE_BTN" && curTxt === "today") return { status: "ALREADY:Today" };
+    const curTxt = (targetWrapper.innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (cType === "FILTER_ALL" && curTxt.indexOf("active") !== -1) return { status: "ALREADY:Active" };
+    if (cType === "DATE_BTN" && curTxt.indexOf("today") !== -1) return { status: "ALREADY:Today" };
 
-    const clickEl = targetWrapper.querySelector("button, [role='button']") || targetWrapper.firstElementChild || targetWrapper;
+    const innerBtns = Array.from(targetWrapper.querySelectorAll("button, [role='button'], div, span")).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 12 && r.height > 12;
+    });
+    const clickEl = innerBtns.length > 0 ? innerBtns.at(0) : targetWrapper;
     fireDomClick(clickEl);
-    return { status: "OPENED", prevText: curTxt };
+    if (clickEl !== targetWrapper) fireDomClick(targetWrapper);
+    return { status: "OPENED" };
   }, controlType);
 
   if (step1.status && step1.status.startsWith("ALREADY:")) {
@@ -218,39 +243,33 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
   const step2 = await page.evaluate((labels) => {
     function fireDomClick(el) {
       if (!el) return;
-      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
-      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
-      el.click();
-    }
-
-    const targets = labels.map((l) => l.toLowerCase());
-    const allLeaves = Array.from(document.querySelectorAll("*")).filter((el) => {
-      if (el.children.length > 0) return false;
-      const t = (el.innerText || "").trim().toLowerCase();
-      if (targets.indexOf(t) === -1) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
-
-    if (allLeaves.length === 0) return "";
-    const chosenLeaf = allLeaves.at(allLeaves.length - 1);
-    const clickBox = chosenLeaf.closest("label, li, button, [role='option'], [role='menuitem']") || chosenLeaf.parentElement || chosenLeaf;
-    fireDomClick(clickBox);
-    return (chosenLeaf.innerText || "").trim();
-  }, optionLabels);
-
-  if (step2) {
-    await page.waitForTimeout(1600);
-    return step2;
-  }
-
-  await page.keyboard.press("Escape").catch(() => {});
-  return "";
+el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+el.click();
 }
-
+const targets = labels.map((l) => l.toLowerCase());
+const allLeaves = Array.from(document.querySelectorAll("*")).filter((el) => {
+if (el.children.length > 0) return false;
+const t = (el.innerText || "").trim().toLowerCase();
+if (targets.indexOf(t) === -1) return false;
+const r = el.getBoundingClientRect();
+return r.width > 0 && r.height > 0;
+});
+if (allLeaves.length === 0) return "";
+const chosenLeaf = allLeaves.at(allLeaves.length - 1);
+const clickBox = chosenLeaf.closest("label, li, button, [role='option'], [role='menuitem']") || chosenLeaf.parentElement || chosenLeaf;
+fireDomClick(clickBox);
+return (chosenLeaf.innerText || "").trim();
+}, optionLabels);
+if (step2) {
+await page.waitForTimeout(1600);
+return step2;
+}
+await page.keyboard.press("Escape").catch(() => {});
+return "";
+}
 async function applyLiveFilters(page, sportLabel) {
-  await page.evaluate(() => window.scrollTo(0, 0));
-
+await page.evaluate(() => window.scrollTo(0, 0));
 // BUOC 1: BAM ALL (TREN THANH LOC) -> CHON ACTIVE
 try {
 const chosen = await domSelectToolbarOption(page, "FILTER_ALL", new Array("Active", "active"));

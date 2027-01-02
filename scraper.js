@@ -107,7 +107,7 @@ async function clickMainTab(page, tabLabel, fallbackUrl) {
     const tabLoc = page.locator('main :text-is("' + tabLabel + '")').first();
     if ((await tabLoc.count()) > 0) {
       await tabLoc.click({ timeout: 2500 }).catch(() => {});
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(2200);
       console.log("  [Chuyen Tab] -> " + tabLabel);
     }
   } catch (e) {}
@@ -120,7 +120,7 @@ async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
   const hrefLoc = page.locator('main a[href$="/' + sportConfig.sportKey + '"], main a[href$="/' + sportConfig.sportKey + '/"]').first();
   if ((await hrefLoc.count()) > 0) {
     await hrefLoc.click({ timeout: 2500 }).catch(() => {});
-    await page.waitForTimeout(2200);
+    await page.waitForTimeout(2400);
     console.log("    [Chon Mon] -> " + sportConfig.label);
     return;
   }
@@ -144,7 +144,7 @@ async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
   }, { barIdx: sportConfig.barIdx, spLabel: sportConfig.label });
 
   console.log("    [Chon Mon (Bar)] -> " + clickedBar);
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(2400);
 }
 
 async function domSelectToolbarOption(page, controlType, optionLabels) {
@@ -159,7 +159,7 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
     const root = document.querySelector("main") || document.body;
     const candidates = Array.from(root.querySelectorAll("div")).filter((el) => {
       const txt = el.innerText || "";
-      return txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && txt.length < 180 && el.children.length >= 3;
+      return txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && txt.length < 360 && el.children.length >= 3;
     });
 
     candidates.sort((a, b) => a.children.length - b.children.length);
@@ -194,7 +194,7 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
     }
 
     if (!targetWrapper) {
-      return { status: "NOT_FOUND", barTexts: items.map((ch) => (ch.innerText || "").trim()) };
+      return { status: "NOT_FOUND" };
     }
 
     const curTxt = (targetWrapper.innerText || "").trim().toLowerCase();
@@ -213,7 +213,7 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
     return "";
   }
 
-  await page.waitForTimeout(850);
+  await page.waitForTimeout(900);
 
   const step2 = await page.evaluate((labels) => {
     function fireDomClick(el) {
@@ -249,7 +249,8 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
 }
 
 async function applyLiveFilters(page, sportLabel) {
-await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => window.scrollTo(0, 0));
+
 // BUOC 1: BAM ALL (TREN THANH LOC) -> CHON ACTIVE
 try {
 const chosen = await domSelectToolbarOption(page, "FILTER_ALL", new Array("Active", "active"));
@@ -292,6 +293,7 @@ await page.evaluate(() => window.scrollTo(0, 0));
 }
 async function applyPrematchFilters(page, sportLabel) {
 await page.evaluate(() => window.scrollTo(0, 0));
+await page.waitForSelector('main :text-is("Markets")', { timeout: 6000 }).catch(() => {});
 // BUOC 1: BAM MUI TEN XUONG (≡↓) -> CHON UPCOMING
 try {
 const chosenSort = await domSelectToolbarOption(page, "SORT_ARROW", new Array("upcoming", "Upcoming"));

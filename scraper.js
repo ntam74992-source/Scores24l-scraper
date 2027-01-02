@@ -147,29 +147,28 @@ async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
   await page.waitForTimeout(2200);
 }
 
-async function openToolbarDropdownByDomLocator(page, controlType) {
-  const prep = await page.evaluate((cType) => {
-    const root = document.querySelector("main") || document.body;
-    root.querySelectorAll("[data-s24-btn]").forEach((el) => el.removeAttribute("data-s24-btn"));
-
-    const allNodes = Array.from(root.querySelectorAll("*"));
-    const marketsLeaf = allNodes.find((el) => (el.innerText || "").trim() === "Markets" && el.children.length === 0);
-    if (!marketsLeaf) return "NO_MARKETS";
-
-    let toolbarRow = marketsLeaf.parentElement;
-    for (let up = 0; up < 6; up++) {
-      if (!toolbarRow) break;
-      const txt = toolbarRow.innerText || "";
-      if (txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && toolbarRow.children.length >= 3) {
-        break;
-      }
-      toolbarRow = toolbarRow.parentElement;
+async function domSelectToolbarOption(page, controlType, optionLabels) {
+  const step1 = await page.evaluate((cType) => {
+    function fireDomClick(el) {
+      if (!el) return;
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+      el.click();
     }
-    if (!toolbarRow) return "NO_TOOLBAR";
 
-    const items = Array.from(toolbarRow.children);
-    const marketsIdx = items.findIndex((child) => (child.innerText || "").indexOf("Markets") !== -1);
-    if (marketsIdx === -1) return "NO_MARKETS_IDX";
+    const root = document.querySelector("main") || document.body;
+    const candidates = Array.from(root.querySelectorAll("div")).filter((el) => {
+      const txt = el.innerText || "";
+      return txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && txt.length < 180 && el.children.length >= 3;
+    });
+
+    candidates.sort((a, b) => a.children.length - b.children.length);
+    const toolbar = candidates.at(0);
+    if (!toolbar) return { status: "NO_TOOLBAR" };
+
+    const items = Array.from(toolbar.children);
+    const marketsIdx = items.findIndex((ch) => (ch.innerText || "").indexOf("Markets") !== -1);
+    if (marketsIdx === -1) return { status: "NO_MARKETS_IDX" };
 
     let targetWrapper = null;
     if (cType === "FILTER_ALL") {
@@ -194,32 +193,38 @@ async function openToolbarDropdownByDomLocator(page, controlType) {
       }
     }
 
-    if (!targetWrapper) return "NOT_FOUND";
+    if (!targetWrapper) {
+      return { status: "NOT_FOUND", barTexts: items.map((ch) => (ch.innerText || "").trim()) };
+    }
 
-    const currentTxt = (targetWrapper.innerText || "").trim().toLowerCase();
-    if (cType === "DATE_BTN" && currentTxt === "today") return "ALREADY_TODAY";
+    const curTxt = (targetWrapper.innerText || "").trim().toLowerCase();
+    if (cType === "FILTER_ALL" && curTxt === "active") return { status: "ALREADY:Active" };
+    if (cType === "DATE_BTN" && curTxt === "today") return { status: "ALREADY:Today" };
 
-    const clickable = targetWrapper.querySelector("button, [role='button']") || targetWrapper.firstElementChild || targetWrapper;
-    clickable.setAttribute("data-s24-btn", "1");
-    return "READY:" + currentTxt;
+    const clickEl = targetWrapper.querySelector("button, [role='button']") || targetWrapper.firstElementChild || targetWrapper;
+    fireDomClick(clickEl);
+    return { status: "OPENED", prevText: curTxt };
   }, controlType);
 
-  if (prep === "ALREADY_TODAY") return "ALREADY_TODAY";
-  if (!prep.startsWith("READY:")) return "";
+  if (step1.status && step1.status.startsWith("ALREADY:")) {
+    return step1.status.split(":").at(1);
+  }
+  if (step1.status !== "OPENED") {
+    return "";
+  }
 
-  const btnLoc = page.locator('[data-s24-btn="1"]').first();
-  if ((await btnLoc.count()) === 0) return "";
-
-  await btnLoc.click({ timeout: 2500 }).catch(() => {});
   await page.waitForTimeout(850);
-  return prep;
-}
 
-async function pickDropdownItemByDomLocator(page, optionLabels) {
-  const found = await page.evaluate((labels) => {
-    document.querySelectorAll("[data-s24-opt]").forEach((el) => el.removeAttribute("data-s24-opt"));
+  const step2 = await page.evaluate((labels) => {
+    function fireDomClick(el) {
+      if (!el) return;
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+      el.click();
+    }
+
     const targets = labels.map((l) => l.toLowerCase());
-    const leaves = Array.from(document.querySelectorAll("*")).filter((el) => {
+    const allLeaves = Array.from(document.querySelectorAll("*")).filter((el) => {
       if (el.children.length > 0) return false;
       const t = (el.innerText || "").trim().toLowerCase();
       if (targets.indexOf(t) === -1) return false;
@@ -227,41 +232,28 @@ async function pickDropdownItemByDomLocator(page, optionLabels) {
       return r.width > 0 && r.height > 0;
     });
 
-    if (leaves.length === 0) return "";
-    const chosenLeaf = leaves.at(leaves.length - 1);
+    if (allLeaves.length === 0) return "";
+    const chosenLeaf = allLeaves.at(allLeaves.length - 1);
     const clickBox = chosenLeaf.closest("label, li, button, [role='option'], [role='menuitem']") || chosenLeaf.parentElement || chosenLeaf;
-    clickBox.setAttribute("data-s24-opt", "1");
+    fireDomClick(clickBox);
     return (chosenLeaf.innerText || "").trim();
   }, optionLabels);
 
-  if (!found) {
-    await page.keyboard.press("Escape").catch(() => {});
-    return "";
+  if (step2) {
+    await page.waitForTimeout(1600);
+    return step2;
   }
 
-  const optLoc = page.locator('[data-s24-opt="1"]').first();
-  if ((await optLoc.count()) > 0) {
-    await optLoc.click({ timeout: 2500 }).catch(() => {});
-    await page.waitForTimeout(1600);
-    return found;
-  }
-await page.keyboard.press("Escape").catch(() => {});
-return "";
+  await page.keyboard.press("Escape").catch(() => {});
+  return "";
 }
+
 async function applyLiveFilters(page, sportLabel) {
 await page.evaluate(() => window.scrollTo(0, 0));
 // BUOC 1: BAM ALL (TREN THANH LOC) -> CHON ACTIVE
 try {
-const opened = await openToolbarDropdownByDomLocator(page, "FILTER_ALL");
-if (opened === "READY:active") {
-await page.keyboard.press("Escape").catch(() => {});
-console.log("    [Buoc 1 Live - " + sportLabel + "] -> Da o san Active");
-} else if (opened) {
-const chosen = await pickDropdownItemByDomLocator(page, new Array("Active", "active"));
+const chosen = await domSelectToolbarOption(page, "FILTER_ALL", new Array("Active", "active"));
 console.log("    [Buoc 1 Live - " + sportLabel + "] -> " + (chosen ? ("All -> " + chosen) : "Khong thay Active"));
-} else {
-console.log("    [Buoc 1 Live - " + sportLabel + "] -> Khong tim thay nut All");
-}
 } catch (e) {}
 // BUOC 2: BAT SAFE BETS ONLY
 try {
@@ -302,38 +294,18 @@ async function applyPrematchFilters(page, sportLabel) {
 await page.evaluate(() => window.scrollTo(0, 0));
 // BUOC 1: BAM MUI TEN XUONG (≡↓) -> CHON UPCOMING
 try {
-const openedSort = await openToolbarDropdownByDomLocator(page, "SORT_ARROW");
-if (openedSort) {
-const chosenSort = await pickDropdownItemByDomLocator(page, new Array("upcoming", "Upcoming"));
+const chosenSort = await domSelectToolbarOption(page, "SORT_ARROW", new Array("upcoming", "Upcoming"));
 console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> " + (chosenSort ? ("Mui ten xuong -> " + chosenSort) : "Khong thay upcoming"));
-} else {
-console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> Khong tim thay nut mui ten xuong");
-}
 } catch (e) {}
 // BUOC 2: BAM ALL -> CHON SAFE BETS ONLY
 try {
-const openedAll = await openToolbarDropdownByDomLocator(page, "FILTER_ALL");
-if (openedAll === "READY:safe bets only") {
-await page.keyboard.press("Escape").catch(() => {});
-console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Da o san Safe Bets only");
-} else if (openedAll) {
-const chosenSafe = await pickDropdownItemByDomLocator(page, new Array("Safe Bets only", "safe bets only"));
+const chosenSafe = await domSelectToolbarOption(page, "FILTER_ALL", new Array("Safe Bets only", "safe bets only"));
 console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> " + (chosenSafe ? ("All -> " + chosenSafe) : "Khong thay Safe Bets only"));
-} else {
-console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Khong tim thay nut All");
-}
 } catch (e) {}
 // BUOC 3: BAM DATE -> CHON TODAY
 try {
-const openedDate = await openToolbarDropdownByDomLocator(page, "DATE_BTN");
-if (openedDate === "ALREADY_TODAY") {
-console.log("    [Buoc 3 Pre-match - " + sportLabel + "] -> Da o san Today");
-} else if (openedDate) {
-const chosenToday = await pickDropdownItemByDomLocator(page, new Array("Today", "today"));
+const chosenToday = await domSelectToolbarOption(page, "DATE_BTN", new Array("Today", "today"));
 console.log("    [Buoc 3 Pre-match - " + sportLabel + "] -> " + (chosenToday ? ("Date -> " + chosenToday) : "Khong thay Today"));
-} else {
-console.log("    [Buoc 3 Pre-match - " + sportLabel + "] -> Khong tim thay nut Date");
-}
 } catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
 }

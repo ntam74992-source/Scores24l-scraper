@@ -148,7 +148,7 @@ async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
 }
 
 async function domSelectToolbarOption(page, controlType, optionLabels) {
-  const step1 = await page.evaluate((cType) => {
+  const prep = await page.evaluate((cType) => {
     function fireDomClick(el) {
       if (!el) return;
       el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
@@ -157,11 +157,13 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
     }
 
     const root = document.querySelector("main") || document.body;
+    root.querySelectorAll("[data-s24-ctrl]").forEach((el) => el.removeAttribute("data-s24-ctrl"));
+
     const allLeaves = Array.from(root.querySelectorAll("*")).filter((el) => el.children.length === 0);
     const marketsLeaf = allLeaves.find((el) => {
       const t = (el.innerText || "").trim();
       const r = el.getBoundingClientRect();
-      return t === "Markets" && r.width > 0 && r.height > 0 && r.top > 120 && r.top < 550;
+      return t === "Markets" && r.width > 0 && r.height > 0;
     });
 
     if (!marketsLeaf) return { status: "NO_MARKETS" };
@@ -169,80 +171,90 @@ async function domSelectToolbarOption(page, controlType, optionLabels) {
     const mRect = marketsLeaf.getBoundingClientRect();
     const rowMidY = mRect.top + mRect.height / 2;
 
-    let toolbar = marketsLeaf.parentElement;
-    for (let up = 0; up < 6; up++) {
-      if (!toolbar) break;
-      const txt = toolbar.innerText || "";
-      if (txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && toolbar.children.length >= 3) {
-        break;
-      }
-      toolbar = toolbar.parentElement;
-    }
-
-    if (!toolbar) return { status: "NO_TOOLBAR" };
-
-    const rowControls = Array.from(toolbar.children).filter((ch) => {
-      const r = ch.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && Math.abs((r.top + r.height / 2) - rowMidY) <= 22;
-    });
-
-    rowControls.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-    const marketsIdx = rowControls.findIndex((ch) => (ch.innerText || "").indexOf("Markets") !== -1);
-    if (marketsIdx === -1) return { status: "NO_MARKETS_IDX" };
-
-    let targetWrapper = null;
-    if (cType === "SORT_ARROW") {
-      if (marketsIdx >= 2) {
-        targetWrapper = rowControls.at(0);
-      }
-    } else if (cType === "FILTER_ALL") {
-      for (let i = 0; i < marketsIdx; i++) {
-        const cleanT = (rowControls.at(i).innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
-        if (cleanT.indexOf("all") !== -1 || cleanT.indexOf("active") !== -1 || cleanT.indexOf("finished") !== -1 || cleanT.indexOf("safe bets") !== -1 || cleanT.indexOf("streak") !== -1) {
-          targetWrapper = rowControls.at(i);
-          break;
-        }
-      }
-    } else if (cType === "DATE_BTN") {
-      for (let j = marketsIdx + 1; j < rowControls.length; j++) {
-        const cleanT = (rowControls.at(j).innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
-        if (cleanT.indexOf("date") !== -1 || cleanT.indexOf("day") !== -1 || cleanT.indexOf("today") !== -1 || cleanT.indexOf("tomorrow") !== -1) {
-          targetWrapper = rowControls.at(j);
-          break;
-        }
-      }
-    }
-
-    if (!targetWrapper) {
-      return { status: "NOT_FOUND" };
-    }
-
-    const curTxt = (targetWrapper.innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
-    if (cType === "FILTER_ALL" && curTxt.indexOf("active") !== -1) return { status: "ALREADY:Active" };
-    if (cType === "DATE_BTN" && curTxt.indexOf("today") !== -1) return { status: "ALREADY:Today" };
-
-    const innerBtns = Array.from(targetWrapper.querySelectorAll("button, [role='button'], div, span")).filter((el) => {
+    const sameRowLeaves = allLeaves.filter((el) => {
+      const t = (el.innerText || "").trim();
+      if (!t || t.length > 26) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 12 && r.height > 12;
+      if (r.width <= 0 || r.height <= 0) return false;
+      return Math.abs((r.top + r.height / 2) - rowMidY) <= 20;
     });
-    const clickEl = innerBtns.length > 0 ? innerBtns.at(0) : targetWrapper;
-    fireDomClick(clickEl);
-    if (clickEl !== targetWrapper) fireDomClick(targetWrapper);
+
+    let targetLeaf = null;
+    if (cType === "FILTER_ALL") {
+      targetLeaf = sameRowLeaves.find((el) => {
+        const t = (el.innerText || "").trim().toLowerCase();
+        const r = el.getBoundingClientRect();
+        return r.left < mRect.left && (t === "all" || t === "active" || t === "finished" || t === "safe bets only" || t === "uninterrupted streak");
+      });
+    } else if (cType === "DATE_BTN") {
+      targetLeaf = sameRowLeaves.find((el) => {
+        const t = (el.innerText || "").trim().toLowerCase();
+        const r = el.getBoundingClientRect();
+        return r.left > mRect.left && (t === "date" || t === "day" || t === "today" || t === "tomorrow" || t === "after tomorrow");
+      });
+    } else if (cType === "SORT_ARROW") {
+      const statusLeaf = sameRowLeaves.find((el) => {
+        const t = (el.innerText || "").trim().toLowerCase();
+        const r = el.getBoundingClientRect();
+        return r.left < mRect.left && (t === "all" || t === "safe bets only" || t === "uninterrupted streak");
+      });
+      const limitRightX = statusLeaf ? statusLeaf.getBoundingClientRect().left : mRect.left;
+      const leftIcons = Array.from(root.querySelectorAll("button, [role='button'], div, span, svg")).filter((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 12 || r.width > 65 || r.height < 12 || r.height > 52) return false;
+        const midY = r.top + r.height / 2;
+        return Math.abs(midY - rowMidY) <= 20 && r.right <= limitRightX - 2 && r.left >= 15;
+      });
+      leftIcons.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+      if (leftIcons.length > 0) {
+        const iconEl = leftIcons.at(0);
+        const clickBox = iconEl.closest("button, [role='button']") || iconEl.parentElement || iconEl;
+        clickBox.setAttribute("data-s24-ctrl", "1");
+        fireDomClick(clickBox);
+        return { status: "OPENED" };
+      }
+      return { status: "NO_SORT_ICON" };
+    }
+
+    if (!targetLeaf) return { status: "NOT_FOUND" };
+
+    const curTxt = (targetLeaf.innerText || "").trim().toLowerCase();
+    if (cType === "FILTER_ALL" && curTxt === "active") return { status: "ALREADY:Active" };
+    if (cType === "DATE_BTN" && curTxt === "today") return { status: "ALREADY:Today" };
+
+    const clickBox = targetLeaf.closest("button, [role='button']") || targetLeaf.parentElement || targetLeaf;
+    clickBox.setAttribute("data-s24-ctrl", "1");
+    fireDomClick(clickBox);
     return { status: "OPENED" };
   }, controlType);
 
-  if (step1.status && step1.status.startsWith("ALREADY:")) {
-    return step1.status.split(":").at(1);
+  if (prep.status && prep.status.startsWith("ALREADY:")) {
+    return prep.status.split(":").at(1);
   }
-  if (step1.status !== "OPENED") {
-    return "";
-  }
-
-  await page.waitForTimeout(900);
-
-  const step2 = await page.evaluate((labels) => {
-    function fireDomClick(el) {
-      if (!el) return;
+if (prep.status !== "OPENED") {
+return "";
+}
+await page.waitForTimeout(850);
+const checkMenuOpened = await page.evaluate((labels) => {
+const targets = labels.map((l) => l.toLowerCase());
+const found = Array.from(document.querySelectorAll("*")).some((el) => {
+if (el.children.length > 0) return false;
+const t = (el.innerText || "").trim().toLowerCase();
+const r = el.getBoundingClientRect();
+return targets.indexOf(t) !== -1 && r.width > 0 && r.height > 0;
+});
+return found;
+}, optionLabels);
+if (!checkMenuOpened) {
+const ctrlLoc = page.locator('[data-s24-ctrl="1"]').first();
+if ((await ctrlLoc.count()) > 0) {
+await ctrlLoc.click({ force: true, timeout: 2000 }).catch(() => {});
+await page.waitForTimeout(850);
+}
+}
+const step2 = await page.evaluate((labels) => {
+function fireDomClick(el) {
+if (!el) return;
 el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
 el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
 el.click();

@@ -147,150 +147,123 @@ async function selectSportByHrefOrBar(page, sportConfig, fallbackUrl) {
   await page.waitForTimeout(2200);
 }
 
-async function markToolbarControlsByGeometry(page) {
-  return await page.evaluate(() => {
+async function openToolbarDropdownByDomLocator(page, controlType) {
+  const prep = await page.evaluate((cType) => {
     const root = document.querySelector("main") || document.body;
-    root.querySelectorAll("[data-s24-sort-btn], [data-s24-status-btn], [data-s24-date-btn]").forEach((el) => {
-      el.removeAttribute("data-s24-sort-btn");
-      el.removeAttribute("data-s24-status-btn");
-      el.removeAttribute("data-s24-date-btn");
-    });
+    root.querySelectorAll("[data-s24-btn]").forEach((el) => el.removeAttribute("data-s24-btn"));
 
     const allNodes = Array.from(root.querySelectorAll("*"));
-    const marketsLeaf = allNodes.find((el) => {
-      const t = (el.innerText || "").trim();
-      const r = el.getBoundingClientRect();
-      return t === "Markets" && el.children.length === 0 && r.width > 0 && r.height > 0;
-    });
+    const marketsLeaf = allNodes.find((el) => (el.innerText || "").trim() === "Markets" && el.children.length === 0);
+    if (!marketsLeaf) return "NO_MARKETS";
 
-    if (!marketsLeaf) {
-      return { foundSort: false, foundStatus: false, foundDate: false };
+    let toolbarRow = marketsLeaf.parentElement;
+    for (let up = 0; up < 6; up++) {
+      if (!toolbarRow) break;
+      const txt = toolbarRow.innerText || "";
+      if (txt.indexOf("Markets") !== -1 && txt.indexOf("Tournaments") !== -1 && toolbarRow.children.length >= 3) {
+        break;
+      }
+      toolbarRow = toolbarRow.parentElement;
+    }
+    if (!toolbarRow) return "NO_TOOLBAR";
+
+    const items = Array.from(toolbarRow.children);
+    const marketsIdx = items.findIndex((child) => (child.innerText || "").indexOf("Markets") !== -1);
+    if (marketsIdx === -1) return "NO_MARKETS_IDX";
+
+    let targetWrapper = null;
+    if (cType === "FILTER_ALL") {
+      for (let i = 0; i < marketsIdx; i++) {
+        const t = (items.at(i).innerText || "").trim().toLowerCase();
+        if (t === "all" || t === "active" || t === "finished" || t === "safe bets only" || t === "uninterrupted streak") {
+          targetWrapper = items.at(i);
+          break;
+        }
+      }
+    } else if (cType === "SORT_ARROW") {
+      if (marketsIdx >= 2) {
+        targetWrapper = items.at(0);
+      }
+    } else if (cType === "DATE_BTN") {
+      for (let j = marketsIdx + 1; j < items.length; j++) {
+        const t = (items.at(j).innerText || "").trim().toLowerCase();
+        if (t === "date" || t === "day" || t === "today" || t === "tomorrow" || t === "after tomorrow") {
+          targetWrapper = items.at(j);
+          break;
+        }
+      }
     }
 
-    const mRect = marketsLeaf.getBoundingClientRect();
-    const rowMidY = mRect.top + mRect.height / 2;
+    if (!targetWrapper) return "NOT_FOUND";
 
-    const sameRowLeaves = allNodes.filter((el) => {
+    const currentTxt = (targetWrapper.innerText || "").trim().toLowerCase();
+    if (cType === "DATE_BTN" && currentTxt === "today") return "ALREADY_TODAY";
+
+    const clickable = targetWrapper.querySelector("button, [role='button']") || targetWrapper.firstElementChild || targetWrapper;
+    clickable.setAttribute("data-s24-btn", "1");
+    return "READY:" + currentTxt;
+  }, controlType);
+
+  if (prep === "ALREADY_TODAY") return "ALREADY_TODAY";
+  if (!prep.startsWith("READY:")) return "";
+
+  const btnLoc = page.locator('[data-s24-btn="1"]').first();
+  if ((await btnLoc.count()) === 0) return "";
+
+  await btnLoc.click({ timeout: 2500 }).catch(() => {});
+  await page.waitForTimeout(850);
+  return prep;
+}
+
+async function pickDropdownItemByDomLocator(page, optionLabels) {
+  const found = await page.evaluate((labels) => {
+    document.querySelectorAll("[data-s24-opt]").forEach((el) => el.removeAttribute("data-s24-opt"));
+    const targets = labels.map((l) => l.toLowerCase());
+    const leaves = Array.from(document.querySelectorAll("*")).filter((el) => {
       if (el.children.length > 0) return false;
-      const t = (el.innerText || "").trim();
-      if (!t || t.length > 22) return false;
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return false;
-      const midY = r.top + r.height / 2;
-      return Math.abs(midY - rowMidY) <= 18;
-    });
-
-    let foundStatus = false;
-    let foundDate = false;
-    let statusLeftX = mRect.left;
-
-    const statusLeaf = sameRowLeaves.find((el) => {
       const t = (el.innerText || "").trim().toLowerCase();
+      if (targets.indexOf(t) === -1) return false;
       const r = el.getBoundingClientRect();
-      return r.left < mRect.left && (t === "all" || t === "active" || t === "inactive");
+      return r.width > 0 && r.height > 0;
     });
 
-    if (statusLeaf) {
-      statusLeftX = statusLeaf.getBoundingClientRect().left;
-      const target = statusLeaf.closest("button, [role='button']") || statusLeaf.parentElement || statusLeaf;
-      target.setAttribute("data-s24-status-btn", "1");
-      foundStatus = true;
-    }
+    if (leaves.length === 0) return "";
+    const chosenLeaf = leaves.at(leaves.length - 1);
+    const clickBox = chosenLeaf.closest("label, li, button, [role='option'], [role='menuitem']") || chosenLeaf.parentElement || chosenLeaf;
+    clickBox.setAttribute("data-s24-opt", "1");
+    return (chosenLeaf.innerText || "").trim();
+  }, optionLabels);
 
-    const dateLeaf = sameRowLeaves.find((el) => {
-      const t = (el.innerText || "").trim().toLowerCase();
-      const r = el.getBoundingClientRect();
-      return r.left > mRect.left && (t === "date" || t === "day" || t === "today" || t === "tomorrow" || t === "after tomorrow");
-    });
+  if (!found) {
+    await page.keyboard.press("Escape").catch(() => {});
+    return "";
+  }
 
-    if (dateLeaf) {
-      const target = dateLeaf.closest("button, [role='button']") || dateLeaf.parentElement || dateLeaf;
-      target.setAttribute("data-s24-date-btn", "1");
-      foundDate = true;
-    }
-
-    let foundSort = false;
-    const leftClickables = Array.from(root.querySelectorAll("button, [role='button'], div, span, svg")).filter((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width < 12 || r.width > 70 || r.height < 12 || r.height > 55) return false;
-      const midY = r.top + r.height / 2;
-      return Math.abs(midY - rowMidY) <= 18 && r.right <= statusLeftX - 2 && r.left >= 10;
-    });
-
-    leftClickables.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-    if (leftClickables.length > 0) {
-      const firstEl = leftClickables.at(0);
-      const target = firstEl.closest("button, [role='button']") || firstEl;
-      target.setAttribute("data-s24-sort-btn", "1");
-      foundSort = true;
-    }
-
-    return { foundSort: foundSort, foundStatus: foundStatus, foundDate: foundDate };
-  });
-}
-
-async function selectDropdownOption(page, optionLabels) {
-  await page.waitForTimeout(750);
-  const picked = await page.evaluate((labels) => {
-    const lowerTargets = labels.map((l) => l.toLowerCase());
-    const candidates = Array.from(document.querySelectorAll("div, span, li, button, p, label")).filter((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0 || r.top < 150) return false;
-      const t = (el.innerText || "").trim().toLowerCase();
-      return lowerTargets.indexOf(t) !== -1;
-    });
-
-    candidates.sort((a, b) => a.children.length - b.children.length);
-    if (candidates.length > 0) {
-      const leaf = candidates.at(0);
-const clickBox = leaf.closest("button, li, [role='option'], [role='menuitem']") || leaf.parentElement || leaf;
-clickBox.click();
-return (leaf.innerText || "").trim();
-}
-return "";
-}, optionLabels);
-if (picked) {
-await page.waitForTimeout(1600);
-return picked;
-}
-for (let i = 0; i < optionLabels.length; i++) {
-const loc = page.locator(':text-is("' + optionLabels.at(i) + '")').last();
-if ((await loc.count()) > 0 && (await loc.isVisible().catch(() => false))) {
-await loc.click({ timeout: 2000 }).catch(() => {});
-await page.waitForTimeout(1600);
-return optionLabels.at(i);
-}
-}
+  const optLoc = page.locator('[data-s24-opt="1"]').first();
+  if ((await optLoc.count()) > 0) {
+    await optLoc.click({ timeout: 2500 }).catch(() => {});
+    await page.waitForTimeout(1600);
+    return found;
+  }
 await page.keyboard.press("Escape").catch(() => {});
 return "";
 }
 async function applyLiveFilters(page, sportLabel) {
 await page.evaluate(() => window.scrollTo(0, 0));
-const controls = await markToolbarControlsByGeometry(page);
-// BUOC 1: BAM NUT ALL (BEN PHAI ICON SAP XEP) -> CHON ACTIVE
+// BUOC 1: BAM ALL (TREN THANH LOC) -> CHON ACTIVE
 try {
-if (controls.foundStatus) {
-const statusBtn = page.locator('[data-s24-status-btn="1"]').first();
-await statusBtn.click({ timeout: 2500 }).catch(() => {});
-const chosen = await selectDropdownOption(page, new Array("Active", "active"));
-console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> " + (chosen ? ("All -> " + chosen) : "Khong thay Active"));
+const opened = await openToolbarDropdownByDomLocator(page, "FILTER_ALL");
+if (opened === "READY:active") {
+await page.keyboard.press("Escape").catch(() => {});
+console.log("    [Buoc 1 Live - " + sportLabel + "] -> Da o san Active");
+} else if (opened) {
+const chosen = await pickDropdownItemByDomLocator(page, new Array("Active", "active"));
+console.log("    [Buoc 1 Live - " + sportLabel + "] -> " + (chosen ? ("All -> " + chosen) : "Khong thay Active"));
 } else {
-console.log("    [Buoc 1 Trang thai Live - " + sportLabel + "] -> Khong tim thay nut All");
+console.log("    [Buoc 1 Live - " + sportLabel + "] -> Khong tim thay nut All");
 }
 } catch (e) {}
-// BUOC 2: BAM NUT DATE / DAY -> CHON TODAY
-try {
-await markToolbarControlsByGeometry(page);
-const dateBtn = page.locator('[data-s24-date-btn="1"]').first();
-if ((await dateBtn.count()) > 0) {
-await dateBtn.click({ timeout: 2500 }).catch(() => {});
-const chosenDay = await selectDropdownOption(page, new Array("Today", "today"));
-console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> " + (chosenDay ? ("Date -> " + chosenDay) : "Khong thay Today"));
-} else {
-console.log("    [Buoc 2 Loc Ngay Live - " + sportLabel + "] -> Khong tim thay nut Date/Day");
-}
-} catch (e) {}
-// BUOC 3: BAT SAFE BETS ONLY
+// BUOC 2: BAT SAFE BETS ONLY
 try {
 const toggled = await page.evaluate(() => {
 const root = document.querySelector("main") || document.body;
@@ -320,35 +293,46 @@ return "ALREADY_ON";
 }
 return "SKIPPED";
 });
-console.log("    [Buoc 3 Safe Bets only - " + sportLabel + "] -> " + toggled);
+console.log("    [Buoc 2 Live Safe Bets - " + sportLabel + "] -> " + toggled);
 if (toggled === "TURNED_ON") await page.waitForTimeout(1800);
 } catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
 }
-async function applyPrematchSortUpcomingThenToday(page, sportLabel) {
+async function applyPrematchFilters(page, sportLabel) {
 await page.evaluate(() => window.scrollTo(0, 0));
-const controls = await markToolbarControlsByGeometry(page);
-// BUOC 1: BAM ICON SAP XEP (KE BEN NUT ALL) -> CHON UPCOMING
+// BUOC 1: BAM MUI TEN XUONG (≡↓) -> CHON UPCOMING
 try {
-if (controls.foundSort) {
-const sortBtn = page.locator('[data-s24-sort-btn="1"]').first();
-await sortBtn.click({ timeout: 2500 }).catch(() => {});
-const chosenSort = await selectDropdownOption(page, new Array("upcoming", "Upcoming"));
-console.log("    [Buoc 1 Sap xep Pre-match - " + sportLabel + "] -> " + (chosenSort ? ("Icon Sap xep -> " + chosenSort) : "Khong thay upcoming"));
+const openedSort = await openToolbarDropdownByDomLocator(page, "SORT_ARROW");
+if (openedSort) {
+const chosenSort = await pickDropdownItemByDomLocator(page, new Array("upcoming", "Upcoming"));
+console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> " + (chosenSort ? ("Mui ten xuong -> " + chosenSort) : "Khong thay upcoming"));
 } else {
-console.log("    [Buoc 1 Sap xep Pre-match - " + sportLabel + "] -> Khong tim thay icon sap xep ke ben All");
+console.log("    [Buoc 1 Pre-match - " + sportLabel + "] -> Khong tim thay nut mui ten xuong");
 }
 } catch (e) {}
-// BUOC 2: BAM NUT DATE -> CHON TODAY
+// BUOC 2: BAM ALL -> CHON SAFE BETS ONLY
 try {
-await markToolbarControlsByGeometry(page);
-const dateBtn = page.locator('[data-s24-date-btn="1"]').first();
-if ((await dateBtn.count()) > 0) {
-await dateBtn.click({ timeout: 2500 }).catch(() => {});
-const chosenDay = await selectDropdownOption(page, new Array("Today", "today"));
-console.log("    [Buoc 2 Loc Ngay Pre-match - " + sportLabel + "] -> " + (chosenDay ? ("Date -> " + chosenDay) : "Khong thay Today"));
+const openedAll = await openToolbarDropdownByDomLocator(page, "FILTER_ALL");
+if (openedAll === "READY:safe bets only") {
+await page.keyboard.press("Escape").catch(() => {});
+console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Da o san Safe Bets only");
+} else if (openedAll) {
+const chosenSafe = await pickDropdownItemByDomLocator(page, new Array("Safe Bets only", "safe bets only"));
+console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> " + (chosenSafe ? ("All -> " + chosenSafe) : "Khong thay Safe Bets only"));
 } else {
-console.log("    [Buoc 2 Loc Ngay Pre-match - " + sportLabel + "] -> Khong tim thay nut Date");
+console.log("    [Buoc 2 Pre-match - " + sportLabel + "] -> Khong tim thay nut All");
+}
+} catch (e) {}
+// BUOC 3: BAM DATE -> CHON TODAY
+try {
+const openedDate = await openToolbarDropdownByDomLocator(page, "DATE_BTN");
+if (openedDate === "ALREADY_TODAY") {
+console.log("    [Buoc 3 Pre-match - " + sportLabel + "] -> Da o san Today");
+} else if (openedDate) {
+const chosenToday = await pickDropdownItemByDomLocator(page, new Array("Today", "today"));
+console.log("    [Buoc 3 Pre-match - " + sportLabel + "] -> " + (chosenToday ? ("Date -> " + chosenToday) : "Khong thay Today"));
+} else {
+console.log("    [Buoc 3 Pre-match - " + sportLabel + "] -> Khong tim thay nut Date");
 }
 } catch (e) {}
 await page.evaluate(() => window.scrollTo(0, 0));
@@ -403,7 +387,7 @@ const items = await page.evaluate(({ cfg, isLive, dTags }) => {
 const BS = String.fromCharCode(92);
 const results = new Array();
 const betKeywordsLower = new Array("to win", "won", "lost", "total", "corners", "both teams", "handicap", "over", "under", "double chance", "win (inc. ot)", "1st half", "2nd half", "points", "games", "sets", "goals", "draw");
-const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "active", "pre-match", "match result", "trends", "upcoming", "today", "tomorrow", "after tomorrow", "day", "date", "by top ranking", "streaks", "odds");
+const ignoreExactTexts = new Array("halftime", "half time", "ended", "interrupted", "postponed", "live", "not started", "show more", "overtime", "penalties", "on pen.", "safe bets only", "uninterrupted streak", "active", "finished", "pre-match", "match result", "trends", "upcoming", "today", "tomorrow", "after tomorrow", "day", "date", "by top ranking", "streaks", "odds");
 const finishedStatuses = new Array("ended", "finished", "ft", "aet", "after penalties", "postponed", "canceled", "cancelled", "interrupted");
 const reMinuteSuffix = new RegExp("^([0-9]{1,3}(?:[+][0-9]+)?'|OT|ET|[0-9]{2}:[0-9]{2})$");
 const rePeriodPrefix = new RegExp("^(H1|H2|1Q|2Q|3Q|4Q|Set [0-9]|Game [0-9]|S[0-9]|P1|P2|P3)$", "i");
@@ -615,7 +599,7 @@ const spUp = sportsList.at(j);
 try {
 console.log("[PRE-MATCH " + (j + 1) + "/3] Chon mon: " + spUp.label);
 await selectSportByHrefOrBar(page, spUp, spUp.upcomingUrl);
-await applyPrematchSortUpcomingThenToday(page, spUp.label);
+await applyPrematchFilters(page, spUp.label);
 const upItems = await extractMatchesFromPage(page, spUp, false, dateTags);
 upItems.forEach((it) => {
 const dKey = (it.sport + "|" + it.homeTeam + "|" + it.awayTeam + "|" + it.betPick).toLowerCase();
